@@ -20,11 +20,6 @@
 // Android reads every file through decode_fd, and none of the desktop's decoders
 #![cfg_attr(target_os = "android", allow(dead_code))]
 
-#[cfg(any(
-    target_os = "android",
-    target_os = "ios",
-    all(test, target_os = "macos")
-))]
 use crate::pktito::Growing;
 use crate::strings::Problem;
 use std::env;
@@ -50,11 +45,6 @@ pub enum DecodeError {
     Unreadable(&'static str, String),
     /// The reader was told to stop before the end (decode_fd's read, or
     /// decode_into's recording cancelled).
-    #[cfg(any(
-        target_os = "android",
-        target_os = "ios",
-        all(test, target_os = "macos")
-    ))]
     Stopped,
 }
 
@@ -64,6 +54,9 @@ const UNREADABLE: &str = "decode.unreadable";
 /// MF_E_UNSUPPORTED_BYTESTREAM_TYPE is also an Ogg file it has no reader
 /// for, which ffmpeg reads.
 const NOT_MEDIA: &str = "decode.not_media";
+/// The Mac's AVFoundation stopped part way through a file that ffmpeg is
+/// there to read (decode_into): never shown, the job reads it again.
+const PARTIAL: &str = "decode.partial";
 
 impl DecodeError {
     pub fn problem(&self) -> Problem {
@@ -72,11 +65,6 @@ impl DecodeError {
             DecodeError::Unreadable(key, detail) => Problem::new(key).detail(detail),
             // a stop the app asked for, which it says as a stop, never as
             // a problem (android.rs, transcribe)
-            #[cfg(any(
-                target_os = "android",
-                target_os = "ios",
-                all(test, target_os = "macos")
-            ))]
             DecodeError::Stopped => Problem::new("problem.unexpected").detail("stopped"),
         }
     }
@@ -135,7 +123,6 @@ pub fn decode(path: &Path) -> Result<Vec<f32>, DecodeError> {
         Ok(x) => Ok(flac_cut(path, mp3_cut(path, edited(path, x), OS_READER))),
         Err(DecodeError::NoAudio) => Err(DecodeError::NoAudio),
         // decode_os is told no stop
-        #[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
         Err(DecodeError::Stopped) => Err(DecodeError::Stopped),
         Err(DecodeError::Unreadable(why, detail)) => match (forced.as_str(), ffmpeg()) {
             ("os", _) => Err(DecodeError::Unreadable(why, detail)),
@@ -160,9 +147,9 @@ pub fn decode(path: &Path) -> Result<Vec<f32>, DecodeError> {
 /// the same samples (into_is_whole checks it on the Mac). On success `into`
 /// ends; on an error it fails, and on into.cancel() from outside, seen at
 /// the next buffer, the read stops (DecodeError::Stopped).
-#[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
+#[cfg(any(target_os = "ios", target_os = "macos"))]
 pub fn decode_into(path: &Path, into: &Growing) -> Result<(), DecodeError> {
-    let r = fill_os(path, into);
+    let r = fill_apple(path, into);
     match r {
         Ok(()) => into.end(),
         Err(DecodeError::Stopped) => into.cancel(),
@@ -171,7 +158,114 @@ pub fn decode_into(path: &Path, into: &Growing) -> Result<(), DecodeError> {
     r
 }
 
-#[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
+/// AVFoundation's reading into `into`, as decode_into's; on the Mac, ffmpeg's
+/// for a file AVFoundation won't open (MKV, WebM, WMA...), as decode falls
+/// back. AVFoundation says so on opening the file, before it hands on a
+/// sample, so the choice is made with `into` still empty; one that fails
+/// after it has handed some on is that file's error, as decode's would be
+/// (the samples it gave are no use to ffmpeg's). ffmpeg's are pushed once
+/// it has read them all: the formats it is there for are the rare ones.
+/// PKTITO_DECODER as decode has it.
+#[cfg(any(target_os = "ios", target_os = "macos"))]
+fn fill_apple(path: &Path, into: &Growing) -> Result<(), DecodeError> {
+    #[cfg(target_os = "macos")]
+    {
+        let forced = env::var("PKTITO_DECODER")
+            .unwrap_or_default()
+            .to_lowercase();
+        if forced == "ffmpeg" {
+            return push_whole(into, decode(path));
+        }
+        match fill_os(path, into) {
+            // AVFoundation stopped part way, as it does on a file cut short
+            // ("Invalid sample cursor"): what it read, as a file cut short
+            // gives what it has by ffmpeg and pktito's WAV reader
+            Err(DecodeError::Unreadable(_, detail)) if !into.is_empty() => match ffmpeg() {
+                // ffmpeg reads further into such a file (29.6 s of the media
+                // matrix's m4a-cut-short, where AVFoundation gave 16.7): the
+                // job starts again with it (main.rs, job), as decode reads it
+                Some(_) if forced != "os" => Err(DecodeError::Unreadable(PARTIAL, detail)),
+                _ => {
+                    eprintln!(
+                        "pktito: {}: read to where it stopped: {detail}",
+                        path.display()
+                    );
+                    Ok(())
+                }
+            },
+            Err(DecodeError::Unreadable(why, detail)) if forced != "os" => match ffmpeg() {
+                Some(ff) => push_whole(into, decode_ffmpeg(&ff, path)),
+                None if why == UNREADABLE => Err(DecodeError::Unreadable(
+                    "decode.unreadable_try_ffmpeg",
+                    detail,
+                )),
+                None => Err(DecodeError::Unreadable(why, detail)),
+            },
+            r => r,
+        }
+    }
+    // an iPhone has no ffmpeg: a file AVFoundation stops reading part way,
+    // as it does one cut short, gives what it read, as a file cut short
+    // does by pktito's WAV reader
+    #[cfg(target_os = "ios")]
+    match fill_os(path, into) {
+        Err(DecodeError::Unreadable(_, detail)) if !into.is_empty() => {
+            eprintln!(
+                "pktito: {}: read to where it stopped: {detail}",
+                path.display()
+            );
+            Ok(())
+        }
+        r => r,
+    }
+}
+
+/// The Mac's decode_into of a file AVFoundation stopped reading part way
+/// (PARTIAL): ffmpeg's samples, read whole, as decode falls back to them.
+#[cfg(target_os = "macos")]
+pub fn decode_into_ffmpeg(path: &Path, into: &Growing) -> Result<(), DecodeError> {
+    let r = match ffmpeg() {
+        Some(ff) => push_whole(into, decode_ffmpeg(&ff, path)),
+        None => Err(DecodeError::Unreadable(UNREADABLE, String::new())),
+    };
+    match r {
+        Ok(()) => into.end(),
+        Err(DecodeError::Stopped) => into.cancel(),
+        Err(_) => into.fail(),
+    }
+    r
+}
+
+/// Whether decode_into stopped part way through a file that ffmpeg can read
+/// whole, for the job to start again with decode_into_ffmpeg.
+pub fn partial(e: &DecodeError) -> bool {
+    matches!(e, DecodeError::Unreadable(k, _) if *k == PARTIAL)
+}
+
+/// A whole decode's samples into `into` in one push, the true length its
+/// estimate.
+fn push_whole(into: &Growing, x: Result<Vec<f32>, DecodeError>) -> Result<(), DecodeError> {
+    let x = x?;
+    into.set_estimate(x.len());
+    into.push(&x);
+    Ok(())
+}
+
+/// decode_into where no reader hands on samples as it goes (Windows' Media
+/// Foundation and ffmpeg as decode runs them): the whole decode on the
+/// reader's thread, so that the model loads meanwhile, pushed at its end.
+#[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
+pub fn decode_into(path: &Path, into: &Growing) -> Result<(), DecodeError> {
+    let r = push_whole(into, decode(path));
+    match r {
+        Ok(()) => into.end(),
+        Err(DecodeError::Stopped) => into.cancel(),
+        Err(_) => into.fail(),
+    }
+    r
+}
+
+#[cfg(any(target_os = "ios", target_os = "macos"))]
 fn fill_os(path: &Path, into: &Growing) -> Result<(), DecodeError> {
     if !path.is_file() {
         return Err(DecodeError::Unreadable("decode.not_found", String::new()));
@@ -255,7 +349,7 @@ fn fill_os(path: &Path, into: &Growing) -> Result<(), DecodeError> {
 /// a time: an edit's (mp4::apply: its silence first, held to mp4's
 /// LEAD_MAX, then the samples after its skip, as many as it keeps), then no
 /// more than limit of what that leaves (flac_cut).
-#[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
+#[cfg(any(target_os = "ios", target_os = "macos"))]
 struct Cut {
     lead: usize,
     skip: usize,
@@ -266,7 +360,7 @@ struct Cut {
     given: usize,
 }
 
-#[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
+#[cfg(any(target_os = "ios", target_os = "macos"))]
 impl Cut {
     fn new(e: Option<crate::mp4::Edit>, limit: Option<usize>) -> Cut {
         let rate = RATE as f64;

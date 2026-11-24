@@ -1601,7 +1601,13 @@ listen("job", (e) => {
   f.step = j.step;
   // whether this run finds the speakers as it goes, as the event with the
   // outline says (main.rs, JobEvent)
-  if (j.step === "reading") f.diarizing = f.quiet = f.findAfter = false;
+  if (j.step === "reading") {
+    f.diarizing = f.quiet = f.findAfter = false;
+    // read again from the start (main.rs, job: AVFoundation stopped part
+    // way and ffmpeg reads the file instead): what it showed is forgotten
+    if (f.segments.length)
+      Object.assign(f, { segments: [], done: 0, peaks: [] });
+  }
   if (j.speakers && !f.quiet) f.diarizing = true;
   // turned off while it ran (spkWhileRunning): the sentences still to come
   // without the speakers they were found with

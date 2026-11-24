@@ -1095,18 +1095,8 @@ fn job(app: &AppHandle, id: u32, path: &Path) {
         eta: -1.0,
         ..Default::default()
     });
-    let x = match decode::decode(path) {
-        Ok(x) => x,
-        Err(e) => return fail(e.problem()),
-    };
-    let duration = x.len() as f64 / decode::RATE as f64;
     let fps = fps_of(path);
     let key = recent::new_id();
-    let audio = audio_dir(app)
-        .ok()
-        .and_then(|d| audio::save(&d, &key, &x, decode::RATE as u32).ok())
-        .map(|p| p.to_string_lossy().into_owned());
-    let peaks = audio::peaks(&x, audio::PEAKS);
     let data = match data_dir(app) {
         Ok(d) => d,
         Err(why) => return fail(Problem::from(why)),
@@ -1129,82 +1119,204 @@ fn job(app: &AppHandle, id: u32, path: &Path) {
         || dslot
             .as_ref()
             .is_some_and(|d| d.as_ref().map(|d| d.path.as_path()) != diarizer.as_deref());
+    // the recording transcribed as it is read (PKT-41), as the phones'
+    // are: the reader on a thread of its own fills x while the model loads
+    // and the transcription reads x as it fills (transcribe::run_growing);
+    // a Stop cancels x, which ends both. Where the reader hands on nothing
+    // as it goes (Windows, Linux), it reads the whole file meanwhile, as
+    // the model loads (decode::decode_into).
+    let mut again = false;
+    let (x, (r, decoded, transcribed, name, on_npu, heard_by, stretches, loaded)) = loop {
+        let x = pktito::Growing::new();
+        let stopped = || {
+            let s = state.stop.load(Ordering::Relaxed) == id;
+            if s {
+                x.cancel();
+            }
+            s
+        };
+        let got = std::thread::scope(|sc| {
+            let decoder = sc.spawn(|| {
+                #[cfg(target_os = "macos")]
+                if again {
+                    return decode::decode_into_ffmpeg(path, &x);
+                }
+                decode::decode_into(path, &x)
+            });
+            let ended = |r| {
+                // the reader ends x whatever happens, so this returns
+                let d = decoder.join().unwrap_or(Err(decode::DecodeError::Stopped));
+                (r, d)
+            };
+            send(JobEvent {
+                step: if loading { "loading" } else { "transcribing" },
+                eta: -1.0,
+                fps,
+                speakers: diarizer.is_some(),
+                ..Default::default()
+            });
+            let Engine {
+                model, asr, neural, ..
+            } = match ensure_engine(&mut slot, &data, &model_path) {
+                Ok(e) => e,
+                Err(why) => {
+                    x.cancel();
+                    let (r, d) = ended(Err(why.to_string()));
+                    return (
+                        r,
+                        d,
+                        0.0,
+                        String::new(),
+                        false,
+                        String::new(),
+                        Vec::new(),
+                        false,
+                    );
+                }
+            };
+            // the diarizer's model's name, which the JSON names
+            let mut heard_by = String::new();
+            let mut speakers = match (&diarizer, dslot.as_mut()) {
+                (Some(p), Some(d)) => match ensure_diarizer(d, p) {
+                    Ok(Diarizer { diar, model, .. }) => {
+                        heard_by = model.name();
+                        Some(
+                            transcribe::Speakers::new(model, diar)
+                                .off_when(|| state.quiet.load(Ordering::Relaxed) == id),
+                        )
+                    }
+                    Err(why) => {
+                        x.cancel();
+                        let (r, d) = ended(Err(why));
+                        return (
+                            r,
+                            d,
+                            0.0,
+                            String::new(),
+                            false,
+                            String::new(),
+                            Vec::new(),
+                            false,
+                        );
+                    }
+                },
+                _ => None,
+            };
+            let t1 = Instant::now();
+            // the waveform as the reader passes it, over the length it
+            // gives until the end, said with each chunk
+            let mut rising: Option<audio::Rising> = None;
+            let r = transcribe::run_growing(
+                model,
+                asr,
+                &x,
+                speakers.as_mut(),
+                |done, segs| {
+                    // the pace so far, the model's loading left out
+                    let spent = t1.elapsed().as_secs_f64();
+                    let eta = if done < 1.0 {
+                        spent / done * (1.0 - done)
+                    } else {
+                        0.0
+                    };
+                    let estimate = x.estimate();
+                    let w =
+                        rising.get_or_insert_with(|| audio::Rising::new(estimate, audio::PEAKS));
+                    if let Ok(new) = x.slice(w.seen(), x.len()) {
+                        w.add(&new);
+                    }
+                    send(JobEvent {
+                        step: "transcribing",
+                        done,
+                        eta,
+                        duration: estimate as f64 / decode::RATE as f64,
+                        peaks: w.peaks(),
+                        transcribed: spent,
+                        segments: segs.to_vec(),
+                        ..Default::default()
+                    });
+                },
+                stopped,
+            );
+            let transcribed = t1.elapsed().as_secs_f64();
+            if r.is_err() {
+                x.cancel();
+            }
+            let (r, d) = ended(r);
+            // the diarizer, where it heard the whole recording: not where
+            // the switch went off before the end
+            if !speakers.as_ref().is_some_and(|s| s.heard) {
+                heard_by = String::new();
+            }
+            let stretches = speakers.map(|s| s.stretches).unwrap_or_default();
+            (
+                r,
+                d,
+                transcribed,
+                model.name(),
+                *neural,
+                heard_by,
+                stretches,
+                true,
+            )
+        });
+        // AVFoundation stopped part way through a file ffmpeg reads further
+        // (decode::partial): the job again, from the start, with ffmpeg's
+        // reading, the window told to forget what it showed ("reading")
+        if !again && matches!(&got.1, Err(e) if decode::partial(e)) {
+            again = true;
+            send(JobEvent {
+                step: "reading",
+                eta: -1.0,
+                ..Default::default()
+            });
+            continue;
+        }
+        break (x, got);
+    };
+    drop(dslot);
+    drop(slot);
+    // the reader's trouble before the transcription's: a recording that
+    // could not be read is said as one; a Stop while it read is a stop
+    match decoded {
+        Ok(()) | Err(decode::DecodeError::Stopped) => {}
+        Err(e) => return fail(e.problem()),
+    }
+    if !loaded {
+        if let Err(why) = r {
+            return fail(trouble("transcribe.cant_load_model", why));
+        }
+    }
+    // stopped before the reader's end: the length it gave, and the
+    // waveform as far as it got
+    let length = x.estimate();
+    let whole = x.ended();
+    let x = x.into_vec();
+    let duration = length as f64 / decode::RATE as f64;
+    let peaks = match whole {
+        true => audio::peaks(&x, audio::PEAKS),
+        false => {
+            let mut w = audio::Rising::new(length, audio::PEAKS);
+            w.add(&x);
+            w.peaks()
+        }
+    };
+    // the audio as pktito heard it, to play, once all of it is here: the
+    // window plays a transcript once it is done
+    let audio = audio_dir(app)
+        .ok()
+        .and_then(|d| audio::save(&d, &key, &x, decode::RATE as u32).ok())
+        .map(|p| p.to_string_lossy().into_owned());
     send(JobEvent {
-        step: if loading { "loading" } else { "transcribing" },
-        eta: -1.0,
+        step: "transcribing",
+        done: if whole { 1.0 } else { 0.0 },
         duration,
         peaks: peaks.clone(),
         audio,
         fps,
-        speakers: diarizer.is_some(),
+        transcribed,
         ..Default::default()
     });
-    let Engine {
-        model, asr, neural, ..
-    } = match ensure_engine(&mut slot, &data, &model_path) {
-        Ok(e) => e,
-        Err(why) => return fail(trouble("transcribe.cant_load_model", why.to_string())),
-    };
-    // the diarizer's model's name, which the JSON names
-    let mut heard_by = String::new();
-    let mut speakers = match (&diarizer, dslot.as_mut()) {
-        (Some(p), Some(d)) => match ensure_diarizer(d, p) {
-            Ok(Diarizer { diar, model, .. }) => {
-                heard_by = model.name();
-                Some(
-                    transcribe::Speakers::new(model, diar)
-                        .off_when(|| state.quiet.load(Ordering::Relaxed) == id),
-                )
-            }
-            Err(why) => return fail(trouble("transcribe.cant_load_model", why)),
-        },
-        _ => None,
-    };
-    if loading {
-        send(JobEvent {
-            step: "transcribing",
-            eta: -1.0,
-            duration,
-            ..Default::default()
-        });
-    }
-    let t1 = Instant::now();
-    let r = transcribe::run(
-        model,
-        asr,
-        &x,
-        speakers.as_mut(),
-        |done, segs| {
-            // the pace so far, the model's loading left out
-            let spent = t1.elapsed().as_secs_f64();
-            let eta = if done < 1.0 {
-                spent / done * (1.0 - done)
-            } else {
-                0.0
-            };
-            send(JobEvent {
-                step: "transcribing",
-                done,
-                eta,
-                duration,
-                transcribed: spent,
-                segments: segs.to_vec(),
-                ..Default::default()
-            });
-        },
-        || state.stop.load(Ordering::Relaxed) == id,
-    );
-    let transcribed = t1.elapsed().as_secs_f64();
-    let name = model.name();
-    let on_npu = *neural;
-    // the diarizer, where it heard the whole recording: not where the
-    // switch went off before the end
-    if !speakers.as_ref().is_some_and(|s| s.heard) {
-        heard_by = String::new();
-    }
-    let stretches = speakers.map(|s| s.stretches).unwrap_or_default();
-    drop(dslot);
-    drop(slot);
     if on_npu && matches!(r, Ok((_, true))) {
         model::ran_on_npu(&data, &model_path);
     }
