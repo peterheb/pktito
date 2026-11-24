@@ -285,8 +285,9 @@ final class Engine: @unchecked Sendable {
 
     /// What a transcription hears from the core as it goes, on its thread.
     final class Progress: @unchecked Sendable {
-        /// once the recording is read: its length, a video's frame rate (or
-        /// 0) and its loudness, audio::PEAKS slices of it
+        /// with each chunk while the recording is read, its length as the
+        /// track gives it and its loudness so far, and at the end its own: a
+        /// video's frame rate (or 0) and audio::PEAKS slices of loudness
         var audio: (Double, Double, [UInt8]) -> Void = { _, _, _ in }
         /// the frame rate and the loudness audio was given, kept
         private(set) var fps = 0.0

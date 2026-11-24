@@ -328,8 +328,11 @@ final class Transcriber {
                 Continued.update()
                 let progress = Engine.Progress()
                 let box = TimeBox()
+                // with each chunk while the recording is read (the length the
+                // track gives, the loudness so far) and at the end with its
+                // own: the pace is timed from the first
                 progress.audio = { duration, fps, peaks in
-                    box.mark()
+                    box.start()
                     Task { @MainActor in
                         self.duration = duration
                         self.fps = fps
@@ -443,6 +446,13 @@ private final class TimeBox: @unchecked Sendable {
     func mark() {
         lock.lock()
         at = Date()
+        lock.unlock()
+    }
+
+    /// mark, the first time only
+    func start() {
+        lock.lock()
+        if at == nil { at = Date() }
         lock.unlock()
     }
 

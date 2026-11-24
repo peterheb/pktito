@@ -123,11 +123,15 @@
                 }
             }
             let t0 = Date()
-            // how long the recording took to read, before any of it is heard
+            // how long until the first chunk was heard, the recording read
+            // as it is transcribed
+            var said = false
             progress.audio = { _, _, _ in
+                if said { return }
+                said = true
                 print(
                     String(
-                        format: "bench read %@ in %.1f s", url.lastPathComponent,
+                        format: "bench first chunk of %@ in %.1f s", url.lastPathComponent,
                         Date().timeIntervalSince(t0)))
             }
             let name = url.lastPathComponent

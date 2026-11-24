@@ -404,10 +404,16 @@ pub extern "C" fn pkapp_use_ane(handle: u64, path: *const c_char) -> *mut c_char
 /// transcribed, as a Transcript's JSON; with diar, a pkapp_load_diarizer
 /// handle (0 for none), who said what too, fed ahead in the same pass
 /// (transcribe::Speakers), each segment one speaker's, with the speakers'
-/// stretches. Once it is read, audio(ctx, seconds, a video's frame rate or
-/// 0, the loudness in audio::PEAKS slices, their count) draws the strip;
-/// update(ctx, fraction, the segments just done, in JSON) after each chunk.
-/// All on this thread.
+/// stretches. It is transcribed as AVFoundation reads it (PKT-41), as
+/// Android's is: the reader on a thread of its own fills a Growing that the
+/// transcription reads as it fills (transcribe::run_growing). audio(ctx,
+/// seconds, a video's frame rate or 0, the loudness in audio::PEAKS slices,
+/// their count) draws the strip: with each chunk over the length the track
+/// gives and the slices read so far, and once more at the end with the
+/// recording's own; update(ctx, fraction, the segments just done, in JSON)
+/// after each chunk. All on this thread. Stopped (pkapp_stop) while it is
+/// read, the reader stops at its next buffer and the transcript is what was
+/// done, not complete.
 #[unsafe(no_mangle)]
 pub extern "C" fn pkapp_transcribe(
     handle: u64,
@@ -432,10 +438,56 @@ pub extern "C" fn pkapp_transcribe(
         STOP.store(false, Ordering::Relaxed);
         QUIET.store(false, Ordering::Relaxed);
         let fps = decode::frame_rate(&path).unwrap_or(0.0);
-        // a file that can't be read: its words' key and what said so, for
-        // the app's catalog to word (Words.swift), the line for a log
-        let x = match decode::decode(&path) {
-            Ok(x) => x,
+        let x = pktito::Growing::new();
+        let (run, decoded) = std::thread::scope(|sc| {
+            let decoder = sc.spawn(|| decode::decode_into(&path, &x));
+            // the waveform as the reader passes it, over the length the
+            // track gives until the end, said with each chunk
+            let mut rising: Option<audio::Rising> = None;
+            let run = transcribe::run_growing(
+                &l.model,
+                &mut l.asr,
+                &x,
+                speakers.as_mut(),
+                |done, segs| {
+                    let estimate = x.estimate();
+                    let r =
+                        rising.get_or_insert_with(|| audio::Rising::new(estimate, audio::PEAKS));
+                    if let Ok(new) = x.slice(r.seen(), x.len()) {
+                        r.add(&new);
+                    }
+                    let peaks = r.peaks();
+                    let duration = estimate as f64 / decode::RATE as f64;
+                    audio_fn(ctx, duration, fps, peaks.as_ptr(), peaks.len());
+                    let segs = CString::new(
+                        serde_json::to_string(segs)
+                            .unwrap_or_default()
+                            .replace('\0', ""),
+                    )
+                    .unwrap_or_default();
+                    update_fn(ctx, done, segs.as_ptr());
+                },
+                || {
+                    let stop = STOP.load(Ordering::Relaxed);
+                    if stop {
+                        x.cancel();
+                    }
+                    stop
+                },
+            );
+            // the transcription failed: the reader goes no further
+            if run.is_err() {
+                x.cancel();
+            }
+            // the reader ends x whatever happens, so this returns
+            let decoded = decoder.join().unwrap_or(Err(decode::DecodeError::Stopped));
+            (run, decoded)
+        });
+        // the reader's trouble before the transcription's: a file that can't
+        // be read, its words' key and what said so, for the app's catalog to
+        // word (Words.swift), the line for a log
+        match decoded {
+            Ok(()) | Err(decode::DecodeError::Stopped) => {}
             Err(e) => {
                 let p = e.problem();
                 let line = if name.is_empty() {
@@ -445,26 +497,23 @@ pub extern "C" fn pkapp_transcribe(
                 };
                 return Ok(json!({ "error": line, "key": p.key, "detail": p.detail }));
             }
+        }
+        // stopped before the reader's end: the length the track gives, and
+        // the waveform as far as it got
+        let length = x.estimate();
+        let whole = x.ended();
+        let x = x.into_vec();
+        let duration = length as f64 / decode::RATE as f64;
+        let peaks = match whole {
+            true => audio::peaks(&x, audio::PEAKS),
+            false => {
+                let mut r = audio::Rising::new(length, audio::PEAKS);
+                r.add(&x);
+                r.peaks()
+            }
         };
-        let duration = x.len() as f64 / decode::RATE as f64;
-        let peaks = audio::peaks(&x, audio::PEAKS);
         audio_fn(ctx, duration, fps, peaks.as_ptr(), peaks.len());
-        let (segments, complete) = transcribe::run(
-            &l.model,
-            &mut l.asr,
-            &x,
-            speakers.as_mut(),
-            |done, segs| {
-                let segs = CString::new(
-                    serde_json::to_string(segs)
-                        .unwrap_or_default()
-                        .replace('\0', ""),
-                )
-                .unwrap_or_default();
-                update_fn(ctx, done, segs.as_ptr());
-            },
-            || STOP.load(Ordering::Relaxed),
-        )?;
+        let (segments, complete) = run?;
         // the diarizer, where it heard the whole recording: not where the
         // switch went off before the end
         let diarizer = match speakers.as_ref().is_some_and(|s| s.heard) {
