@@ -34,6 +34,9 @@
   --scrim: rgba(16, 27, 51, 0.32);
   --focus: #101b33;
   --link: var(--ink);
+  /* "other": a voice held out of the numbers (PKT-49), gray in the
+     gutter and on the strip */
+  --speaker-0: var(--ink-muted);
   --speaker-1: #806fcd;
   --speaker-2: #1d98a1;
   --speaker-3: #977e03;
@@ -42,6 +45,7 @@
   --speaker-6: #742aaf;
   --speaker-7: #5f9753;
   --speaker-8: #df5b8b;
+  --speaker-bar-0: var(--term-dim);
   --speaker-bar-1: #9281e1;
   --speaker-bar-2: #3aabb4;
   --speaker-bar-3: #ac9003;

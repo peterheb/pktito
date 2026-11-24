@@ -234,6 +234,7 @@
   "speakers.find": "Find the speakers",
   "speakers.stop": "Stop finding the speakers",
   "speakers.default": "Speaker {n}",
+  "speakers.other": "Another voice",
   "speakers.bar": "Who talks when",
   "speakers.name_label": "{name}: who’s speaking",
   "speakers.chip_label": "{name}: find where they speak",

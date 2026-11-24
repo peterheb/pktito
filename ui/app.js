@@ -2180,7 +2180,7 @@ function segHtml(s, i, filling, turn = -1, dot = false, spk = false) {
     `<div class="pk-seg${turn >= 0 && i > 0 ? " pk-turn" : ""}" data-i="${i}" data-t="${s.start}"${line}><div class="pk-seg-times"><button class="pk-seg-t" type="button" tabindex="-1" ` +
     `aria-label="${esc(t("seg.play_from", { time: start }))}"${filling ? "" : ` title="${esc(t("seg.play_here"))}"`}>${start}</button>` +
     (dot ? dotBtn(f, i) : "") +
-    `</div><p>${turn >= 0 ? nameBtn(f, turn) : ""}${bodyHtml(s, i)}</p></div>`
+    `</div><p>${turn >= 0 && s.speaker !== 0 ? nameBtn(f, turn) : ""}${bodyHtml(s, i)}</p></div>`
   );
 }
 
@@ -3546,15 +3546,18 @@ $("find").addEventListener("keydown", (e) => {
    switch shows them, kept for the next file, and every saved format has
    them while it does. */
 const SPEAKERS = 8;
-const slotOf = (n) => ((n - 1) % SPEAKERS) + 1;
+/* a speaker's colour; 0 is "other", a voice the held run kept from a
+   number (libpktito pk_held_others): gray, no name (PKT-49) */
+const slotOf = (n) => (n > 0 ? ((n - 1) % SPEAKERS) + 1 : 0);
 const markHtml = (n) =>
   `<i class="pk-mark${slotOf(n) > 4 ? " is-sq" : ""}" style="background:var(--speaker-${slotOf(n)})"></i>`;
 
-/* f's speakers, in the order they first speak */
+/* f's speakers, in the order they first speak: not "other" (0), who is
+   no one to find, rename or give sentences to */
 function present(f) {
   const seen = [];
   for (const s of f.segments)
-    if (s.speaker != null && !seen.includes(s.speaker)) seen.push(s.speaker);
+    if (s.speaker > 0 && !seen.includes(s.speaker)) seen.push(s.speaker);
   return seen;
 }
 /* shown where found, one speaker as much as eight: the model may have
@@ -3573,7 +3576,10 @@ const spkShown = (f) => !!f && !f.hidden && present(f).length > 0;
    name no one where there is one voice (format.rs). */
 const turnsShown = (f) => spkShown(f);
 const nameOf = (f, n) =>
-  ((f.names && f.names[n - 1]) || "").trim() || t("speakers.default", { n });
+  n === 0
+    ? t("speakers.other")
+    : ((f.names && f.names[n - 1]) || "").trim() ||
+      t("speakers.default", { n });
 /* the names a file is saved with: a lone voice's too, which format.rs
    leaves out of the text but keeps in the JSON; and none, not hidden,
    where the diarizer heard the recording and no one spoke: the JSON's
@@ -4224,7 +4230,9 @@ function openWho(btn) {
       )
       .join("") +
     `<div class="pk-menu-sep" aria-hidden="true"></div>` +
-    `<button class="pk-mi" type="button" role="menuitem" data-rename="1"><span>${esc(t("speakers.rename", { name: nameOf(f, u.s) }))}</span></button>` +
+    (u.s === 0
+      ? ""
+      : `<button class="pk-mi" type="button" role="menuitem" data-rename="1"><span>${esc(t("speakers.rename", { name: nameOf(f, u.s) }))}</span></button>`) +
     `<button class="pk-mi" type="button" role="menuitem" data-new="1"${all.length >= SPEAKERS ? " disabled" : ""}><span>${esc(t("speakers.new"))}</span></button>`;
   openMenu(btn, true, html, "down who", (m) => {
     m.setAttribute("aria-label", t("speakers.who"));
@@ -4426,7 +4434,7 @@ function drawBar(f) {
       // a pixel apart from the next, where there is room
       const w = e - x,
         inset = w > 3 ? 1 : 0;
-      html += `<b style="left:${x + inset}px;width:${w - 2 * inset}px;background:var(--speaker-bar-${slotOf(n)})"></b>`;
+      html += `<b style="left:${x + inset}px;width:${w - 2 * inset}px;background:var(--speaker-bar-${n - 1})"></b>`;
     }
     x = e;
   }
@@ -4471,12 +4479,13 @@ function barParts(stretches, upto) {
   return main;
 }
 
-/* each pixel's speaker: whoever talks most of it, 0 for none; with
-   everyTurn, a part that wins no pixel takes the one at its middle */
+/* each pixel's speaker: whoever talks most of it, as their colour's slot
+   plus one, 0 for none ("other"'s slot is 0); with everyTurn, a part that
+   wins no pixel takes the one at its middle */
 function pixels(parts, px, per, everyTurn) {
-  const time = Array.from({ length: SPEAKERS + 1 }, () => new Float64Array(px));
+  const time = Array.from({ length: SPEAKERS + 2 }, () => new Float64Array(px));
   for (const p of parts) {
-    const n = slotOf(p.s),
+    const n = slotOf(p.s) + 1,
       x0 = Math.max(0, Math.floor(p.a / per)),
       x1 = Math.min(px - 1, Math.floor(p.b / per));
     for (let x = x0; x <= x1; x++) {
@@ -4487,7 +4496,7 @@ function pixels(parts, px, per, everyTurn) {
   const who = new Int32Array(px);
   for (let x = 0; x < px; x++) {
     let top = 0;
-    for (let n = 1; n <= SPEAKERS; n++)
+    for (let n = 1; n <= SPEAKERS + 1; n++)
       if (time[n][x] > top) {
         top = time[n][x];
         who[x] = n;
@@ -4495,7 +4504,7 @@ function pixels(parts, px, per, everyTurn) {
   }
   if (everyTurn)
     for (const p of parts) {
-      const n = slotOf(p.s),
+      const n = slotOf(p.s) + 1,
         x0 = Math.max(0, Math.floor(p.a / per)),
         x1 = Math.min(px - 1, Math.floor(p.b / per));
       let shown = false;
