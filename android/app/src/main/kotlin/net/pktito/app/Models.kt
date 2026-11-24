@@ -2,6 +2,7 @@ package net.pktito.app
 
 import android.content.Context
 import android.content.res.Resources
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -84,6 +85,11 @@ class Offer(
     val taken: Long = files.sumOf {
         it.length() + File(it.path + ".part").length() + File(it.path + ".next").length()
     },
+    /**
+     * For a model the catalog no longer offers that is here (model.rs, RETIRED), the one that took
+     * its place: v3, Multilingual until 0.9.9, and Parakeet Ultra. Null for the catalog's own.
+     */
+    val retiredBy: String? = null,
 ) {
     val have: Boolean
         get() = runs != null
@@ -139,6 +145,12 @@ object Models {
 
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var stopCopy = false
+    /**
+     * The model downloading by itself in a retired one's place, while the retired one is in use
+     * (retire): Manage models', as an update is, not the setup screen's (Downloads.faster).
+     */
+    var successor by mutableStateOf<String?>(null)
+
     /** What refresh last told the log of the catalog. */
     private var told = ""
 
@@ -219,6 +231,8 @@ object Models {
             o.getLong("bytes"),
             files,
             whole,
+            retiredBy =
+                o.optString("retired_by").takeUnless { o.isNull("retired_by") || it.isEmpty() },
         )
     }
 
@@ -267,7 +281,8 @@ object Models {
         // a copy in that its process went with: unlike a download's part, it
         // cannot go on from where it stopped, and it may hold 600 MB
         if (copying == null) File(ownDir(context), ".copying").delete()
-        offers = catalog(context)
+        val all = catalog(context)
+        offers = all.filter { it.retiredBy == null }
         // the core's view in the log, each time it changes: what runs, what is
         // offered, a refusal
         val said =
@@ -279,9 +294,43 @@ object Models {
         if (said != told) Log.i(TAG, said)
         told = said
         val p = prefs(context)
-        model = p.getString("model", null)
+        all.find { it.name == p.getString("model", null) && it.retiredBy != null }
+            ?.let { retire(context, it, all) } ?: run { successor = null }
+        // a retired model in use as its successor, whose place the screen names
+        model = p.getString("model", null)?.let { n -> all.find { it.name == n }?.retiredBy ?: n }
         own = p.getString("model_file", null)?.let(::File)?.takeIf { it.isFile }
         ready = usable(context)?.file
+    }
+
+    /**
+     * A retired model in use (old): it transcribes until its successor is here, which downloads by
+     * itself meanwhile, on a network that isn't metered (a 650 MB download nobody started is not to
+     * go over a phone's data plan); then, while nothing transcribes, the successor is in use, the
+     * retired model's files go (Engine.delete), and one line says so (Peter, 2026-11-23), as the
+     * desktop's does (model.rs, retire).
+     */
+    private fun retire(context: Context, old: Offer, all: List<Offer>) {
+        val by = all.find { it.name == old.retiredBy } ?: return
+        if (!by.have) {
+            successor = by.name
+            if (Downloads.state == null && unmetered(context)) Downloads.start(context, by)
+            return
+        }
+        if (Transcriber.running) return
+        Transcriber.loadedPath
+            ?.takeIf { path -> old.files.any { it.path == path } }
+            ?.let(Transcriber::letGo)
+        prefs(context).edit().putString("model", by.name).apply()
+        Engine.delete(dir(context).path, old.name)
+        Log.i(TAG, "${by.name} in ${old.name}'s place")
+        successor = null
+        news = context.getString(R.string.models_replaced, label(context.resources, by.key))
+        offers = catalog(context).filter { it.retiredBy == null }
+    }
+
+    private fun unmetered(context: Context): Boolean {
+        val c = context.getSystemService(ConnectivityManager::class.java) ?: return false
+        return c.activeNetwork != null && !c.isActiveNetworkMetered
     }
 
     /**

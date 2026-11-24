@@ -82,8 +82,9 @@ char *pkapp_land_diarizer(const char *dir, const char *got);
 /* Its files deleted, or with part what a download kept: {} or {"error"} */
 char *pkapp_delete_diarizer(const char *dir, bool part);
 /* {"handle"}: the speaker model at path, loaded, for pkapp_transcribe and
- * pkapp_find_speakers */
-char *pkapp_load_diarizer(const char *path);
+ * pkapp_find_speakers, on the threads its race kept before on device (the
+ * device's JSON); pkapp_free_diarizer keeps what a race kept */
+char *pkapp_load_diarizer(const char *path, const char *device);
 void pkapp_free_diarizer(uint64_t handle);
 /* Who said what in a finished Transcript, from its recording at path, not
  * transcribed again: the Transcript with its speakers. done(ctx, fraction

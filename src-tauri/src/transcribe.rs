@@ -10,6 +10,7 @@
 
 use crate::pktito::{self, Asr, Diar, Done, Model, Span, Tok};
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 
 // A line is a sentence (pk_sentences, core/sentences.c; libpktito's
 // README, "Sentences", has its ends measured): at . ? ! or an ellipsis, not
@@ -38,6 +39,66 @@ pub fn threads_wanted() -> i32 {
         .ok()
         .and_then(|t| t.trim().parse().ok())
         .unwrap_or(0)
+}
+
+/// The threads a phone's diarizer is made on, from what its races kept
+/// before (diar-threads.json in dir, the models folder): the count two races
+/// in a row kept on this system and app build (here, Device::here), else 0,
+/// one a core and the race again. A phone makes a diarizer for each
+/// recording, and a diarizer given 0 on a chip of more kinds of core than
+/// one races every core against all but the slowest kind on its first
+/// chunks; on a Galaxy S24 the race kept 6 of 8 and cost about 0.3 s a
+/// recording over 6 given (pktito's backend/neon-dp/CLIMB.md, 2026-11-24).
+/// Two that agree, since a race another app's load turned may keep the
+/// wrong count; a new system or build races again. PKTITO_THREADS first.
+pub fn diar_threads(dir: &Path, here: &str) -> i32 {
+    let wanted = threads_wanted();
+    if wanted != 0 {
+        return wanted;
+    }
+    let k = Raced::read(dir);
+    match k.races.as_slice() {
+        [.., a, b] if k.here == here && a == b && *b > 0 => *b,
+        _ => 0,
+    }
+}
+
+/// A phone's diarizer let go: where it was made with 0 (diar_threads) and
+/// its race was run, the count it kept is remembered for the next.
+pub fn diar_ran(dir: &Path, here: &str, given: i32, diar: &Diar) {
+    if given != 0 || !diar.settled() {
+        return;
+    }
+    let mut k = Raced::read(dir);
+    if k.here != here {
+        k = Raced {
+            here: here.to_string(),
+            races: vec![],
+        };
+    }
+    k.races.push(diar.threads());
+    let n = k.races.len();
+    k.races.drain(..n.saturating_sub(2));
+    if let Ok(text) = serde_json::to_string(&k) {
+        let _ = std::fs::write(dir.join("diar-threads.json"), text);
+    }
+}
+
+/// What diar-threads.json keeps: the system and app build its races ran
+/// on, and the last two counts they kept.
+#[derive(Default, Serialize, Deserialize)]
+struct Raced {
+    here: String,
+    races: Vec<i32>,
+}
+
+impl Raced {
+    fn read(dir: &Path) -> Raced {
+        std::fs::read_to_string(dir.join("diar-threads.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default()
+    }
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]

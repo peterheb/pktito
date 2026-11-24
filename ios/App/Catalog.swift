@@ -66,6 +66,10 @@ struct ModelView: Decodable, Identifiable {
     /// the bytes its files take here, where it runs; where nothing does,
     /// the chosen edition's, which its Download fetches
     let bytes: Int64
+    /// for a model the catalog no longer offers that is here (model.rs,
+    /// RETIRED), the one that took its place: v3, Multilingual until 0.9.9,
+    /// and Parakeet Ultra; nil for the catalog's own
+    let retired_by: String?
 
     var id: String { name }
 

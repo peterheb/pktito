@@ -512,8 +512,11 @@ final class Downloads {
         // in use once it is here, as the desktop's (main.rs, download_model);
         // the Neural Engine's edition or an update for a model here leaves the
         // one in use as it is
-        if first { Models.shared.use(name) } else { Models.shared.refresh() }
-        if let o = Models.shared.offer(name) {
+        // a retired model's successor takes its place in refresh, which
+        // says so itself (Models.retire)
+        let upgrade = name == Models.shared.successor
+        if first && !upgrade { Models.shared.use(name) } else { Models.shared.refresh() }
+        if !upgrade, let o = Models.shared.offer(name) {
             Models.shared.news = L("models_ready", label(o.key))
         }
         // Core ML's compile, on the screen, where it says what it is doing

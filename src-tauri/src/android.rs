@@ -91,6 +91,37 @@ struct DiarLoaded {
     // declared first, so dropped first: it reads the model
     diar: pktito::Diar,
     model: pktito::Model,
+    /// Where its race's count is kept, for what, and the threads it was
+    /// given (transcribe::diar_threads, diar_ran).
+    dir: PathBuf,
+    here: String,
+    given: i32,
+}
+
+impl DiarLoaded {
+    /// The diarizer's model at path and a diarizer for it, on the threads a
+    /// race kept before on this device (transcribe::diar_threads), from the
+    /// device's JSON (Device::here).
+    fn load(path: &Path, device: &str) -> Result<DiarLoaded, String> {
+        let model = pktito::Model::load(path)?;
+        let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
+        let here = self::device(device)?.here;
+        let given = transcribe::diar_threads(&dir, &here);
+        let diar = pktito::Diar::new(&model, given)?;
+        Ok(DiarLoaded {
+            diar,
+            model,
+            dir,
+            here,
+            given,
+        })
+    }
+}
+
+impl Drop for DiarLoaded {
+    fn drop(&mut self) {
+        transcribe::diar_ran(&self.dir, &self.here, self.given, &self.diar);
+    }
 }
 
 /// stop()'s word to the transcription running, read before it reads the
@@ -612,22 +643,23 @@ pub extern "system" fn Java_net_pktito_app_Engine_deleteDiarizer<'a>(
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-/// Engine.loadDiarizer(path): the diarizer's model at path and a diarizer
-/// for it, on the transcriber's threads: a handle for transcribe() and
-/// findSpeakers(), let go with freeDiarizer().
+/// Engine.loadDiarizer(path, device): the diarizer's model at path and a
+/// diarizer for it, on the threads its race kept before on device (the
+/// device's JSON, Editions.device; DiarLoaded::load): a handle for
+/// transcribe() and findSpeakers(), let go with freeDiarizer(), which keeps
+/// what a race kept.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_net_pktito_app_Engine_loadDiarizer<'a>(
     mut unowned: EnvUnowned<'a>,
     _class: JClass<'a>,
     path: JString<'a>,
+    device: JString<'a>,
 ) -> jlong {
     unowned
         .with_env(|env| -> jni::errors::Result<jlong> {
             let path = path.try_to_string(env)?;
-            let loaded = pktito::Model::load(Path::new(&path)).and_then(|model| {
-                let diar = pktito::Diar::new(&model, transcribe::threads_wanted())?;
-                Ok(DiarLoaded { diar, model })
-            });
+            let device = device.try_to_string(env)?;
+            let loaded = DiarLoaded::load(Path::new(&path), &device);
             match loaded {
                 Ok(d) => Ok(Box::into_raw(Box::new(d)) as jlong),
                 Err(why) => throw(env, &why).map(|_| 0),
@@ -1070,9 +1102,15 @@ fn device(json: &str) -> Result<editions::Device, String> {
     serde_json::from_str(json).map_err(|err| format!("device: {err}"))
 }
 
-/// The catalog model name; why not, for one it doesn't list.
+/// The catalog model name, or a retired one (model::any_entry); why not,
+/// for one it doesn't list.
 fn entry(name: &str) -> Result<&'static model::Entry, String> {
-    model::entry(name).ok_or_else(|| format!("{name}: no such model"))
+    model::any_entry(name).ok_or_else(|| format!("{name}: no such model"))
+}
+
+/// A view as JSON, which the catalog's list adds to.
+fn json(v: &editions::View) -> serde_json::Value {
+    serde_json::to_value(v).unwrap_or_default()
 }
 
 /// name's edition id, of the catalog's; why not, for one it doesn't have.
@@ -1102,10 +1140,17 @@ pub extern "system" fn Java_net_pktito_app_Engine_catalog<'a>(
                 Ok(d) => d,
                 Err(why) => return throw(env, &why).map(|_| JObject::null()),
             };
-            let views: Vec<editions::View> = model::CATALOG
+            // and after them a retired model that runs here, with its
+            // successor's name (retired_by): what runs until that is here
+            let mut views: Vec<serde_json::Value> = model::CATALOG
                 .iter()
-                .map(|e| editions::view(&dir, e, &d))
+                .map(|e| json(&editions::view(&dir, e, &d)))
                 .collect();
+            for r in model::retired_here(&dir) {
+                let mut v = json(&editions::view(&dir, &r.entry, &d));
+                v["retired_by"] = r.by.into();
+                views.push(v);
+            }
             Ok(env
                 .new_string(serde_json::to_string(&views).unwrap_or_default())?
                 .into())
@@ -1142,7 +1187,8 @@ pub extern "system" fn Java_net_pktito_app_Engine_pending<'a>(
     unowned
         .with_env(|env| -> jni::errors::Result<jboolean> {
             let dir = PathBuf::from(dir.try_to_string(env)?);
-            Ok(model::entry(&name.try_to_string(env)?).is_some_and(|e| editions::pending(&dir, e)))
+            Ok(model::any_entry(&name.try_to_string(env)?)
+                .is_some_and(|e| editions::pending(&dir, e)))
         })
         .resolve::<ThrowRuntimeExAndDefault>()
 }
@@ -1243,7 +1289,7 @@ pub extern "system" fn Java_net_pktito_app_Engine_delete<'a>(
     unowned
         .with_env(|env| -> jni::errors::Result<()> {
             let dir = PathBuf::from(dir.try_to_string(env)?);
-            if let Some(e) = model::entry(&name.try_to_string(env)?) {
+            if let Some(e) = model::any_entry(&name.try_to_string(env)?) {
                 for p in editions::parts(e) {
                     editions::remove_part(&dir, p);
                 }
@@ -1262,7 +1308,7 @@ fn wanted(dir: &Path, name: &str, files: &str) -> Result<Vec<model::Wanted>, Str
     if let Some(d) = model::DIARIZER.filter(|d| d.name == name) {
         return Ok(vec![model::Wanted::diarizer(dir, &d)]);
     }
-    let e = model::entry(name).ok_or_else(|| format!("{name}: no such model"))?;
+    let e = entry(name)?;
     let names: Vec<String> = serde_json::from_str(files).map_err(|err| err.to_string())?;
     let w = names
         .iter()

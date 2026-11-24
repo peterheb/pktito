@@ -160,9 +160,11 @@ object Engine {
     @JvmStatic external fun diarizer(dir: String): String
 
     /**
-     * The diarizer's model at path and a diarizer for it: a handle for transcribe and findSpeakers.
+     * The diarizer's model at path and a diarizer for it, on the threads its race kept before on
+     * device (Editions.device): a handle for transcribe and findSpeakers. freeDiarizer keeps what a
+     * race kept.
      */
-    @JvmStatic external fun loadDiarizer(path: String): Long
+    @JvmStatic external fun loadDiarizer(path: String, device: String): Long
 
     @JvmStatic external fun freeDiarizer(handle: Long)
 

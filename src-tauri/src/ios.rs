@@ -80,6 +80,37 @@ struct DiarLoaded {
     // declared first, so dropped first: it reads the model
     diar: pktito::Diar,
     model: pktito::Model,
+    /// Where its race's count is kept, for what, and the threads it was
+    /// given (transcribe::diar_threads, diar_ran).
+    dir: PathBuf,
+    here: String,
+    given: i32,
+}
+
+impl DiarLoaded {
+    /// The diarizer's model at path and a diarizer for it, on the threads a
+    /// race kept before on this device (transcribe::diar_threads), from the
+    /// device's JSON (Device::here).
+    fn load(path: &Path, device: &str) -> Result<DiarLoaded, String> {
+        let model = pktito::Model::load(path)?;
+        let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
+        let here = self::device(device)?.here;
+        let given = transcribe::diar_threads(&dir, &here);
+        let diar = pktito::Diar::new(&model, given)?;
+        Ok(DiarLoaded {
+            diar,
+            model,
+            dir,
+            here,
+            given,
+        })
+    }
+}
+
+impl Drop for DiarLoaded {
+    fn drop(&mut self) {
+        transcribe::diar_ran(&self.dir, &self.here, self.given, &self.diar);
+    }
 }
 
 /// pkapp_stop's word to the transcription running, read before each chunk.
@@ -137,7 +168,7 @@ fn device(json: &str) -> Result<editions::Device, String> {
 
 /// The catalog model name; why not, for one it doesn't list.
 fn entry(name: &str) -> Result<&'static model::Entry, String> {
-    model::entry(name).ok_or_else(|| format!("{name}: no such model"))
+    model::any_entry(name).ok_or_else(|| format!("{name}: no such model"))
 }
 
 /// e's edition id; why not, for one it doesn't have.
@@ -159,9 +190,14 @@ pub extern "C" fn pkapp_catalog(dir: *const c_char, device: *const c_char) -> *m
     let (dir, device) = (PathBuf::from(arg(dir)), arg(device));
     answer(|| {
         let d = self::device(&device)?;
+        // and after them a retired model that runs here, with its
+        // successor's name (retired_by): what runs until that is here
+        let retired = model::retired_here(&dir).map(|r| (&r.entry, Some(r.by)));
         let views: Vec<serde_json::Value> = model::CATALOG
             .iter()
-            .map(|e| {
+            .map(|e| (e, None))
+            .chain(retired)
+            .map(|(e, by)| {
                 let view = editions::view(&dir, e, &d);
                 let mut v = serde_json::to_value(&view).unwrap_or_default();
                 if let Some(o) = &view.offer {
@@ -175,6 +211,9 @@ pub extern "C" fn pkapp_catalog(dir: *const c_char, device: *const c_char) -> *m
                         })
                         .collect();
                     v["offer"]["parts"] = json!(parts);
+                }
+                if let Some(by) = by {
+                    v["retired_by"] = json!(by);
                 }
                 v
             })
@@ -229,7 +268,7 @@ pub extern "C" fn pkapp_land(
 #[unsafe(no_mangle)]
 pub extern "C" fn pkapp_pending(dir: *const c_char, name: *const c_char) -> bool {
     let (dir, name) = (PathBuf::from(arg(dir)), arg(name));
-    catch_unwind(|| model::entry(&name).is_some_and(|e| editions::pending(&dir, e)))
+    catch_unwind(|| model::any_entry(&name).is_some_and(|e| editions::pending(&dir, e)))
         .unwrap_or(false)
 }
 
@@ -309,7 +348,7 @@ pub extern "C" fn pkapp_ran(
 pub extern "C" fn pkapp_delete(dir: *const c_char, name: *const c_char) {
     let (dir, name) = (PathBuf::from(arg(dir)), arg(name));
     let _ = catch_unwind(|| {
-        if let Some(e) = model::entry(&name) {
+        if let Some(e) = model::any_entry(&name) {
             for p in editions::parts(e) {
                 editions::remove_part(&dir, p);
             }
@@ -540,16 +579,17 @@ pub extern "C" fn pkapp_delete_diarizer(dir: *const c_char, part: bool) -> *mut 
     })
 }
 
-/// The diarizer's model at path and a diarizer for it, on one thread a
-/// core, as the transcriber's: {"handle"}, for pkapp_transcribe and
-/// pkapp_find_speakers, let go with pkapp_free_diarizer.
+/// The diarizer's model at path and a diarizer for it, on the threads its
+/// race kept before on device (the device's JSON, Editions.device;
+/// DiarLoaded::load): {"handle"}, for pkapp_transcribe and
+/// pkapp_find_speakers, let go with pkapp_free_diarizer, which keeps what a
+/// race kept.
 #[unsafe(no_mangle)]
-pub extern "C" fn pkapp_load_diarizer(path: *const c_char) -> *mut c_char {
-    let path = arg(path);
+pub extern "C" fn pkapp_load_diarizer(path: *const c_char, device: *const c_char) -> *mut c_char {
+    let (path, device) = (arg(path), arg(device));
     answer(|| {
-        let model = pktito::Model::load(Path::new(&path))?;
-        let diar = pktito::Diar::new(&model, transcribe::threads_wanted())?;
-        let handle = Box::into_raw(Box::new(DiarLoaded { diar, model })) as usize as u64;
+        let loaded = DiarLoaded::load(Path::new(&path), &device)?;
+        let handle = Box::into_raw(Box::new(loaded)) as usize as u64;
         Ok(json!({ "handle": handle }))
     })
 }

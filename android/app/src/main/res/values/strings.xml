@@ -176,6 +176,8 @@
     <string name="models_using">Using the %1$s model</string>
     <string name="models_using_file">Using %1$s</string>
     <string name="models_ready">%1$s model ready</string>
+    <!-- once Parakeet Ultra has taken v3's place; %1$s is the model's name in the menu, "Multilingual" (models.replaced) -->
+    <string name="models_replaced">%1$s is now Parakeet Ultra, with fewer errors in 23 of its 25 languages</string>
     <string name="models_manage">Manage models…</string>
     <!-- Manage models (manage.*), which the desktop's Store edition has
          where the others show the folder; the Android-only ones say so -->

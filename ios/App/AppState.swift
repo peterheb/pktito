@@ -86,8 +86,11 @@ final class AppState {
             if pretendSetup { return true }
         #endif
         // the speaker model's download is the work screen's (Downloads.speakers)
+        // and a retired model's successor's, which comes while the retired
+        // one transcribes (Models.retire)
         return !Models.shared.ready
-            || (Downloads.shared.state != nil && !Downloads.shared.speakers)
+            || (Downloads.shared.state != nil && !Downloads.shared.speakers
+                && Downloads.shared.state?.name != Models.shared.successor)
             || Models.shared.copying != nil || Transcriber.shared.preparing
     }
 

@@ -204,7 +204,7 @@ class TranscribeService : Service() {
                     began = SystemClock.elapsedRealtime()
                     Engine.transcribe(handle, 0L, pfd.fd, name, kept, progress)
                 } else
-                    Speakers.with(diarizer) { diar ->
+                    Speakers.with(this, diarizer) { diar ->
                         began = SystemClock.elapsedRealtime()
                         Engine.transcribe(handle, diar, pfd.fd, name, kept, progress)
                     }

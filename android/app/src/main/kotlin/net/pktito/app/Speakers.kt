@@ -164,8 +164,10 @@ object Speakers {
      * loading its 100 MB takes a moment beside a transcription's seconds, and the phone keeps none
      * of it between them.
      */
-    fun <T> with(path: File, block: (Long) -> T): T = working.withLock {
-        val h = Engine.loadDiarizer(path.path)
+    fun <T> with(context: Context, path: File, block: (Long) -> T): T = working.withLock {
+        // on the threads a race kept before on this phone, which its letting go keeps
+        // (transcribe.rs, diar_threads)
+        val h = Engine.loadDiarizer(path.path, Editions.device(context))
         try {
             block(h)
         } finally {
@@ -286,7 +288,7 @@ object Speakers {
                         ParcelFileDescriptor.open(copy, ParcelFileDescriptor.MODE_READ_ONLY)
                     else readable(app, uri)
                 file.use { pfd ->
-                    with(path) { h ->
+                    with(app, path) { h ->
                         Engine.findSpeakers(
                             h,
                             pfd.fd,

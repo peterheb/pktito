@@ -123,7 +123,10 @@ object Downloads {
      * in use.
      */
     val faster: Boolean
-        get() = state?.let { d -> Models.offers.find { it.name == d.name }?.have } == true
+        get() =
+            state?.let { d ->
+                Models.offers.find { it.name == d.name }?.have == true || d.name == Models.successor
+            } == true
 
     /**
      * Whether the download shown is the speaker model's (Speakers): the work screen shows how far
@@ -257,9 +260,9 @@ object Downloads {
             Engine.retryDownload()
             return true
         }
-        // the NPU's edition or an update for a model here, which leaves the one
-        // in use as it is
-        val faster = o?.have == true
+        // the NPU's edition or an update for a model here, or a retired model's
+        // successor (Models.retire), which leaves the one in use as it is
+        val faster = o?.have == true || name == Models.successor
         val need = if (spk != null) spk.bytes - spk.kept else get!!.bytes - get.kept
         worker = thread(name = "download") { download(app, name, files, need, faster, spk != null) }
         return true
@@ -344,7 +347,8 @@ object Downloads {
             if (speakers) {
                 Speakers.refresh(app)
                 if (path.isNotEmpty()) Models.news = app.getString(R.string.speakers_ready)
-            } else if (path.isNotEmpty())
+            } else if (path.isNotEmpty() && Models.news == null)
+                // a retired model's successor's line is refresh's (Models.retire)
                 Models.offers
                     .find { it.name == name }
                     ?.let {

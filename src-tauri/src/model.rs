@@ -300,6 +300,20 @@ pub const RETIRED: &[Retired] = &[Retired {
     by: "parakeet-ultra",
 }];
 
+/// A model the window offers, or a retired one, by its name: for the
+/// phones' bridges, whose settings may still name v3 and whose files they
+/// still run and delete.
+pub fn any_entry(name: &str) -> Option<&'static Entry> {
+    entry(name).or_else(|| retired(name).map(|r| &r.entry))
+}
+
+/// The retired models that run in dir, each with its successor's name: the
+/// phones list them after the catalog's, for a transcription to run on
+/// until the successor is here (in_use), and never in Manage models.
+pub fn retired_here(dir: &Path) -> impl Iterator<Item = &'static Retired> + '_ {
+    RETIRED.iter().filter(move |r| have_any(dir, &r.entry))
+}
+
 /// A retired model by its name.
 pub fn retired(name: &str) -> Option<&'static Retired> {
     RETIRED.iter().find(|r| r.entry.name == name)

@@ -346,7 +346,7 @@ final class Diarizer: @unchecked Sendable {
     init(file: URL) throws {
         struct Loaded: Decodable { let handle: UInt64 }
         handle = try file.withUnsafeFileSystemRepresentation {
-            try take(pkapp_load_diarizer($0), as: Loaded.self)
+            try take(pkapp_load_diarizer($0, Editions.device), as: Loaded.self)
         }.handle
     }
 

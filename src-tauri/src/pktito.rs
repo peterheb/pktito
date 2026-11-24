@@ -171,6 +171,8 @@ extern "C" {
     fn pk_model_speakers(m: *const RawModel) -> c_int;
     fn pk_diar_new(m: *const RawModel, threads: c_int) -> *mut RawDiar;
     fn pk_diar_free(d: *mut RawDiar);
+    fn pk_diar_threads(d: *const RawDiar) -> c_int;
+    fn pk_diar_settled(d: *const RawDiar) -> c_int;
     fn pk_diar_feed(d: *mut RawDiar, x: *const f32, n: usize, f: RowsFn, arg: *mut c_void)
         -> c_int;
     fn pk_diar_finish(d: *mut RawDiar, f: RowsFn, arg: *mut c_void) -> c_int;
@@ -703,6 +705,18 @@ unsafe extern "C" fn keep_rows(arg: *mut c_void, _row: i64, n: usize, p: *const 
 }
 
 impl Diar {
+    /// The threads it runs on (pk_diar_threads).
+    pub fn threads(&self) -> i32 {
+        unsafe { pk_diar_threads(self.raw) }
+    }
+
+    /// Whether that is its choice made (pk_diar_settled): given its
+    /// threads, or with 0 on a chip of more kinds of core than one, the race
+    /// between every core and all but the slowest kind run.
+    pub fn settled(&self) -> bool {
+        unsafe { pk_diar_settled(self.raw) != 0 }
+    }
+
     /// threads 0: one a core.
     pub fn new(model: &Model, threads: i32) -> Result<Diar, String> {
         let width = model.speakers();

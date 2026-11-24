@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Network
 
 /// A yes or no that threads share: a stop asked for, read by the work's thread.
 final class Flag: @unchecked Sendable {
@@ -78,12 +79,25 @@ final class Models {
     var copying: Copy?
     /// a word for the screen's toast once a model is in use: "English model ready"
     var news: String?
+    /// the model downloading by itself in a retired one's place while the
+    /// retired one is in use (retire): Manage models', not the setup
+    /// screen's (AppState.setup)
+    private(set) var successor: String?
+    /// the retired models here, which transcribe until their successor is
+    /// (usable), and are never in Manage models
+    private var retired: [Offer] = []
+    /// the defaults' model, which may be a retired one
+    private var named: String?
+    /// whether the network is one that isn't metered, for a download nobody
+    /// started (retire)
+    private let path = NWPathMonitor()
 
     private let stopCopy = Flag()
     /// what refresh last told the log of the catalog
     private var told = ""
 
     private init() {
+        path.start(queue: .global(qos: .utility))
         refresh()
     }
 
@@ -120,7 +134,9 @@ final class Models {
     /// and the defaults.
     func refresh() {
         let views = (try? Core.catalog()) ?? []
-        offers = views.map { Offer(entry: $0, partial: Downloads.shared.kept($0)) }
+        let all = views.map { Offer(entry: $0, partial: Downloads.shared.kept($0)) }
+        offers = all.filter { $0.entry.retired_by == nil }
+        retired = all.filter { $0.entry.retired_by != nil }
         // the core's view in the log, each time it changes: what runs, what
         // is offered, a refusal
         let said = views.map {
@@ -131,10 +147,44 @@ final class Models {
         if said != told { trace(said) }
         told = said
         let d = UserDefaults.standard
-        model = d.string(forKey: "model")
+        named = d.string(forKey: "model")
+        successor = nil
+        if let old = retired.first(where: { $0.name == named }) { retire(old) }
+        named = d.string(forKey: "model")
+        // a retired model in use as its successor, whose place the screen names
+        model = named.map { n in retired.first { $0.name == n }?.entry.retired_by ?? n }
         own = d.string(forKey: "model_file").map { URL(fileURLWithPath: $0) }
             .flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
         ready = usable() != nil
+    }
+
+    /// A retired model in use (old): it transcribes until its successor is
+    /// here, which downloads by itself meanwhile, on a network that isn't
+    /// metered (a 650 MB download nobody started is not to go over a phone's
+    /// data plan); then, while nothing transcribes, the successor is in use,
+    /// the retired model's files go (Core.delete), and one line says so
+    /// (Peter, 2026-11-23), as the desktop's and Android's do (model.rs,
+    /// retire; Models.kt).
+    private func retire(_ old: Offer) {
+        guard let byName = old.entry.retired_by, let by = offer(byName) else { return }
+        if !by.have {
+            successor = by.name
+            let p = path.currentPath
+            if Downloads.shared.state == nil, p.status == .satisfied, !p.isExpensive,
+                !p.isConstrained
+            {
+                Downloads.shared.start(by)
+            }
+            return
+        }
+        if Transcriber.shared.running { return }
+        Transcriber.shared.letGo(old.name)
+        UserDefaults.standard.set(by.name, forKey: "model")
+        Core.delete(old.name)
+        Downloads.shared.forget(old.name)
+        trace("\(by.name) in \(old.name)'s place")
+        news = L("models_replaced", label(by.key))
+        retired.removeAll { $0.name == old.name }
     }
 
     /// What to transcribe with: the person's own file, else the catalog
@@ -146,7 +196,9 @@ final class Models {
 
     func usable() -> Usable? {
         if let own { return .own(own) }
-        if let model, offer(model)?.have == true { return .catalog(model) }
+        if let named, (offer(named) ?? retired.first { $0.name == named })?.have == true {
+            return .catalog(named)
+        }
         return nil
     }
 

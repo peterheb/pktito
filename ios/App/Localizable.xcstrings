@@ -1540,6 +1540,18 @@
         }
       }
     },
+    "models_replaced": {
+      "extractionState": "manual",
+      "comment": "once Parakeet Ultra has taken v3's place; %1$s is the model's name in the menu, \"Multilingual\" (models.replaced)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ is now Parakeet Ultra, with fewer errors in 23 of its 25 languages"
+          }
+        }
+      }
+    },
     "models_task_diarize": {
       "extractionState": "manual",
       "localizations": {
