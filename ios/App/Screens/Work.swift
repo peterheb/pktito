@@ -28,8 +28,9 @@ struct Work: View {
     /// keyboard up: 160 at the default text size, scaled as the text is
     /// (Android's 160 dp, Dp.withText)
     @ScaledMetric(relativeTo: .body) private var least: CGFloat = 160
-    /// its own width 600 or more: its edges 24, as the desktop's wide work
-    /// and Material's; 16 under that, a phone's (the layout audit, 2026-11-01)
+    /// the width it is given 600 or more: its edges 24, as the desktop's wide
+    /// work and Material's; 16 under that, a phone's (the layout audit,
+    /// 2026-11-01)
     @State private var roomy = false
     /// the waveform's seeks, each a jump the rows bring into sight (Rows)
     @State private var jumped = 0
@@ -48,7 +49,22 @@ struct Work: View {
         let speakers: [Int?]
     }
 
+    /// The screen at the width the window gives it. Its own width, measured,
+    /// was its content's: the wide Find line with a speaker found (chip,
+    /// count, arrows, Only matches) is over 600 and gives way to no less, so
+    /// a phone turned back upright from its side kept the wide layout, its
+    /// rows and Find running off the screen's edge (Peter's iPhone 16e,
+    /// 2026-11-24). A GeometryReader takes what it is given, whatever is in
+    /// it, and the content is held to that.
     var body: some View {
+        GeometryReader { g in
+            content
+                .frame(width: g.size.width, height: g.size.height, alignment: .top)
+                .onChange(of: g.size.width >= 600, initial: true) { _, wide in roomy = wide }
+        }
+    }
+
+    @ViewBuilder private var content: some View {
         let t = Transcriber.shared
         let s = AppState.shared
         let review = t.step == .done || t.step == .stopped
@@ -205,11 +221,6 @@ struct Work: View {
             $0.size.height
         } action: {
             height = $0
-        }
-        .onGeometryChange(for: Bool.self) {
-            $0.size.width >= 600
-        } action: {
-            roomy = $0
         }
         // the height as if the keyboard weren't up, which it makes room in
         .background {
