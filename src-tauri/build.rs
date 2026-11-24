@@ -627,6 +627,21 @@ fn main() {
     }
     core.compile("pktito");
 
+    // lsc, the lossless snippet codec: the audio the app heard, kept in its
+    // LSC1 files (audiocache.rs). C11 and libm, nothing of pktito's; its
+    // decoder is integer arithmetic, so a file reads the same everywhere
+    let lsc = manifest.join("../vendor/lsc");
+    println!("cargo:rerun-if-changed=../vendor/lsc");
+    cc::Build::new()
+        .std("c11")
+        .opt_level(3)
+        .debug(false)
+        .flag("-ffp-contract=off")
+        .warnings(false)
+        .include(&lsc)
+        .files(["lsc_decode.c", "lsc_encode.c", "lsc_file.c"].map(|f| lsc.join(f)))
+        .compile("lsc");
+
     // after the archive, for the same reason
     let system: &[&str] = match os.as_str() {
         "macos" | "ios" => &[

@@ -853,7 +853,9 @@ impl Source<'_> {
 pub struct Hold<'a> {
     raw: *mut RawHold,
     width: usize,
-    /// what pk_hold_notify calls, where it was given one (notify)
+    /// what pk_hold_notify calls, where it was given one (notify): boxed,
+    /// so the address the C side keeps stays put when the Hold moves
+    #[allow(clippy::redundant_allocation)]
     told: Option<Box<&'a (dyn Fn(f64, f64) + 'a)>>,
     _d: std::marker::PhantomData<(&'a mut Diar, Source<'a>)>,
 }

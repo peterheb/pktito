@@ -18,6 +18,7 @@ pub mod editions;
 pub mod format;
 #[cfg(target_os = "ios")]
 pub mod ios;
+pub mod lsc;
 pub mod model;
 pub mod mp3;
 pub mod mp4;

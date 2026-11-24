@@ -1,30 +1,29 @@
 //! A transcript's recording as pktito heard it, 16 kHz mono, kept in the
-//! cache bit for bit, so that finding its speakers again, or transcribing it
-//! again, reads it back instead of decoding the original once more: Android's
-//! decoder took 20 to 32 s over a 39-minute podcast on a Galaxy S25 Ultra
-//! (0.9.8 vc7, android-9950x, 2026-11-19), where its entry is a 150 MB file
-//! to read.
+//! cache so that finding its speakers again, or transcribing it again, reads
+//! it back instead of decoding the original once more: Android's decoder
+//! took 20 to 32 s over a 39-minute podcast on a Galaxy S25 Ultra (0.9.8
+//! vc7, android-9950x, 2026-11-19).
 //!
-//! The samples are the decoder's own f32 bits, not audio.rs's 16-bit WAV for
-//! the player: a transcript from them is the one a fresh decode gives, byte
-//! for byte (audiocache's round_trip_is_exact). Each entry names the
-//! recording it came from - where it was, its size and its modification time
-//! - and a recording that has changed since is a miss, its entry let go.
+//! Each entry is an LSC1 file (lsc.rs, the lossless snippet codec; PKT-50):
+//! a recording whose samples were 16-bit, as one at 16 kHz is, comes back
+//! with the decoder's own f32 bits, so a transcript from it is the one a
+//! fresh decode gives; one that was resampled comes back rounded to 16 bits.
+//! An entry's name carries a hash of the recording it came from - where it
+//! was, its size and its modification time - so a recording that has
+//! changed since misses, and its old entry is let go.
 
-use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::io::{self, BufWriter};
 use std::path::{Path, PathBuf};
 
-/// Most the cache keeps, its oldest transcripts' let go first: 16 kHz f32 is
-/// 230 MB an hour, so about four and a half hours; an 87-minute recording is
-/// 334 MB. A phone's storage holds its photos too, and Android may empty the
-/// cache when it runs short.
+/// Most the cache keeps, its oldest transcripts' let go first: LSC1 at 16 kHz
+/// holds 1,115 to 1,865 minutes a GiB of speech (PKT-50, ~/pktito-lsc), so 18
+/// to 31 hours, where f32 held four and a half. A phone's storage holds its
+/// photos too, and Android may empty the cache when it runs short.
 const CACHE_BYTES: u64 = 1 << 30;
 
-/// The first bytes of an entry, and its layout's version.
-const MAGIC: &[u8; 8] = b"pkf32au\0";
-const VERSION: u32 = 1;
+/// An entry's ending. The format's own version is in the file (LSC1).
+const EXT: &str = "lsnip";
 
 /// The recording an entry was made from: where it was (a path, or the
 /// content URI Android named it by), its size in bytes, and its modification
@@ -36,133 +35,121 @@ pub struct Source {
     pub modified: i64,
 }
 
-/// Where the cache keeps a transcript's samples.
-pub fn path_in(dir: &Path, id: &str) -> PathBuf {
-    dir.join(format!("{id}.f32"))
+impl Source {
+    /// FNV-1a over where, size and time: a recording that changed is another
+    /// entry's name.
+    fn key(&self) -> u64 {
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        let bytes = self.what.as_bytes().iter().chain(&[0]).copied();
+        for b in bytes
+            .chain(self.size.to_le_bytes())
+            .chain(self.modified.to_le_bytes())
+        {
+            h = (h ^ b as u64).wrapping_mul(0x0100_0000_01b3);
+        }
+        h
+    }
+}
+
+/// Where the cache keeps transcript id's samples made from src.
+pub fn path_in(dir: &Path, id: &str, src: &Source) -> PathBuf {
+    dir.join(format!("{id}-{:016x}.{EXT}", src.key()))
+}
+
+/// The transcript an entry's file name is for; None for a name the cache did
+/// not give (a half-written entry, the f32 entries of 0.9.8).
+fn id_of(name: &str) -> Option<&str> {
+    let (id, key) = name
+        .strip_suffix(EXT)?
+        .strip_suffix('.')?
+        .rsplit_once('-')?;
+    (key.len() == 16 && key.bytes().all(|b| b.is_ascii_hexdigit())).then_some(id)
 }
 
 /// The samples kept for transcript id, if they were made from `src` as it is
-/// now and are whole; None otherwise, and an entry for another recording, or
-/// one that does not read, is let go.
+/// now and read whole, every CRC checked; None otherwise, and an entry that
+/// does not read is let go: the recording is decoded again.
 pub fn load(dir: &Path, id: &str, src: &Source) -> Option<Vec<f32>> {
-    let p = path_in(dir, id);
+    let p = path_in(dir, id, src);
     let f = File::open(&p).ok()?;
     let len = f.metadata().ok()?.len();
-    match read(BufReader::new(f), len, src) {
-        Ok(Some(x)) => Some(x),
-        Ok(None) | Err(_) => {
+    match crate::lsc::read(&f, len) {
+        Some((rate, x)) if rate == crate::decode::RATE as u32 => Some(x),
+        _ => {
+            drop(f);
             let _ = fs::remove_file(&p);
             None
         }
     }
 }
 
-/// None when the entry is not src's, or is not as long as it says.
-fn read(mut r: impl Read, len: u64, src: &Source) -> io::Result<Option<Vec<f32>>> {
-    let mut magic = [0u8; 8];
-    r.read_exact(&mut magic)?;
-    if &magic != MAGIC
-        || u32_of(&mut r)? != VERSION
-        || u32_of(&mut r)? != crate::decode::RATE as u32
-    {
-        return Ok(None);
-    }
-    let size = u64_of(&mut r)?;
-    let modified = u64_of(&mut r)? as i64;
-    let what_len = u32_of(&mut r)? as u64;
-    if what_len > len {
-        return Ok(None);
-    }
-    let mut what = vec![0u8; what_len as usize];
-    r.read_exact(&mut what)?;
-    if size != src.size || modified != src.modified || what != src.what.as_bytes() {
-        return Ok(None);
-    }
-    let n = u64_of(&mut r)?;
-    let head = 8 + 4 + 4 + 8 + 8 + 4 + what_len + 8;
-    if n.checked_mul(4).and_then(|b| b.checked_add(head)) != Some(len) {
-        return Ok(None);
-    }
-    let mut b = vec![0u8; (n * 4) as usize];
-    r.read_exact(&mut b)?;
-    Ok(Some(
-        b.as_chunks::<4>()
-            .0
-            .iter()
-            .map(|&c| f32::from_le_bytes(c))
-            .collect(),
-    ))
-}
-
-fn u32_of(r: &mut impl Read) -> io::Result<u32> {
-    let mut b = [0u8; 4];
-    r.read_exact(&mut b)?;
-    Ok(u32::from_le_bytes(b))
-}
-
-fn u64_of(r: &mut impl Read) -> io::Result<u64> {
-    let mut b = [0u8; 8];
-    r.read_exact(&mut b)?;
-    Ok(u64::from_le_bytes(b))
-}
-
 /// x, transcript id's samples, made from src: written under another name and
 /// renamed into place, so that a crash part way leaves no entry, only a
-/// .part that the next prune lets go. Only a recording read to its end is
-/// saved, never one a Stop or a failure cut short.
+/// .part that the next prune lets go; then the id's entries for the
+/// recording as it was before are let go. Only a recording read to its end
+/// is saved, never one a Stop or a failure cut short.
 pub fn save(dir: &Path, id: &str, src: &Source, x: &[f32]) -> io::Result<PathBuf> {
     fs::create_dir_all(dir)?;
-    let dst = path_in(dir, id);
-    let tmp = dir.join(format!("{id}.f32.part"));
-    let mut w = BufWriter::new(File::create(&tmp)?);
-    w.write_all(MAGIC)?;
-    w.write_all(&VERSION.to_le_bytes())?;
-    w.write_all(&(crate::decode::RATE as u32).to_le_bytes())?;
-    w.write_all(&src.size.to_le_bytes())?;
-    w.write_all(&(src.modified as u64).to_le_bytes())?;
-    w.write_all(&(src.what.len() as u32).to_le_bytes())?;
-    w.write_all(src.what.as_bytes())?;
-    w.write_all(&(x.len() as u64).to_le_bytes())?;
-    let mut buf = Vec::with_capacity(1 << 17);
-    for chunk in x.chunks(1 << 15) {
-        buf.clear();
-        for &v in chunk {
-            buf.extend_from_slice(&v.to_le_bytes());
-        }
-        w.write_all(&buf)?;
-    }
+    let dst = path_in(dir, id, src);
+    let tmp = dst.with_extension(format!("{EXT}.part"));
+    let mut w = BufWriter::with_capacity(1 << 17, File::create(&tmp)?);
+    crate::lsc::write(&mut w, crate::decode::RATE as u32, x)?;
     w.into_inner().map_err(|e| e.into_error())?.sync_all()?;
     fs::rename(&tmp, &dst)?;
+    let name = dst.file_name();
+    for f in entries(dir) {
+        if id_of(&f.0) == Some(id) && Some(f.0.as_ref()) != name {
+            let _ = fs::remove_file(&f.1);
+        }
+    }
     Ok(dst)
+}
+
+/// The cache's files, named and where.
+fn entries(dir: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(list) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    list.flatten()
+        .map(|f| (f.file_name().to_string_lossy().into_owned(), f.path()))
+        .collect()
 }
 
 /// Lets go of transcript id's samples: the transcript is deleted.
 pub fn remove(dir: &Path, id: &str) {
-    let _ = fs::remove_file(path_in(dir, id));
+    for (name, p) in entries(dir) {
+        if id_of(&name) == Some(id) {
+            let _ = fs::remove_file(p);
+        }
+    }
 }
 
 /// At the start of a run: let go of the samples of every transcript not in
-/// `keep` (the recent list, newest first), and of any half-written entry,
-/// then of the oldest kept ones while the cache holds more than CACHE_BYTES.
+/// `keep` (the recent list, newest first), of any half-written entry and of
+/// any file the cache did not name (0.9.8's f32 entries, decoded again when
+/// asked for), then of the oldest kept ones while the cache holds more than
+/// CACHE_BYTES.
 pub fn prune(dir: &Path, keep: &[String]) {
     prune_to(dir, keep, CACHE_BYTES)
 }
 
 fn prune_to(dir: &Path, keep: &[String], most: u64) {
-    let Ok(list) = fs::read_dir(dir) else { return };
-    let wanted: HashSet<&str> = keep.iter().map(|s| s.as_str()).collect();
-    for f in list.flatten() {
-        let name = f.file_name().to_string_lossy().into_owned();
-        let id = name.strip_suffix(".f32").unwrap_or("");
-        if !wanted.contains(id) {
-            let _ = fs::remove_file(f.path());
+    let mut kept: Vec<(usize, u64, PathBuf)> = Vec::new();
+    for (name, p) in entries(dir) {
+        match id_of(&name).and_then(|id| keep.iter().position(|k| k == id)) {
+            Some(i) => {
+                let len = fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+                kept.push((i, len, p));
+            }
+            _ => {
+                let _ = fs::remove_file(p);
+            }
         }
     }
+    kept.sort_by_key(|k| k.0);
     let mut total = 0u64;
-    for id in keep {
-        let p = path_in(dir, id);
-        let Ok(m) = fs::metadata(&p) else { continue };
-        total += m.len();
+    for (_, len, p) in kept {
+        total += len;
         if total > most {
             let _ = fs::remove_file(p);
         }
@@ -189,33 +176,38 @@ mod tests {
         }
     }
 
-    /// Samples of every kind f32 has - signed zeros, subnormals, values past
-    /// full scale, NaN with a payload - each back with the same bits.
+    /// A recording that was 16-bit, as decoded: each sample over 32768.
     fn signal() -> Vec<f32> {
-        let mut x: Vec<f32> = (0..100_003)
-            .map(|i| ((i as f32) * 0.001).sin() * 0.7)
-            .collect();
-        x.extend([
-            0.0,
-            -0.0,
-            f32::MIN_POSITIVE / 3.0,
-            -1.5,
-            1.0000001,
-            f32::from_bits(0x7fc0_1234),
-            f32::INFINITY,
-        ]);
-        x
+        (0..100_003)
+            .map(|i| (((i as f32) * 0.001).sin() * 23_000.0).round() / 32768.0 + 0.0)
+            .collect()
     }
 
     #[test]
     fn round_trip_is_exact() {
         let d = dir("exact");
         let x = signal();
-        save(&d, "t1", &src(), &x).unwrap();
+        let p = save(&d, "t1", &src(), &x).unwrap();
         let y = load(&d, "t1", &src()).unwrap();
         assert_eq!(x.len(), y.len());
         assert!(x.iter().zip(&y).all(|(a, b)| a.to_bits() == b.to_bits()));
-        assert!(!d.join("t1.f32.part").exists());
+        assert_eq!(&fs::read(&p).unwrap()[..4], b"LSC1");
+        assert_eq!(entries(&d).len(), 1, "no .part left");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn resampled_audio_comes_back_rounded() {
+        let d = dir("rounded");
+        let x: Vec<f32> = (0..50_000)
+            .map(|i| ((i as f32) * 0.002).sin() * 0.6)
+            .collect();
+        save(&d, "t1", &src(), &x).unwrap();
+        let y = load(&d, "t1", &src()).unwrap();
+        assert!(x
+            .iter()
+            .zip(&y)
+            .all(|(a, b)| (a - b).abs() <= 0.5 / 32768.0 + 1e-9));
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -238,8 +230,10 @@ mod tests {
             },
         ] {
             assert!(load(&d, "t1", &other).is_none());
-            // and the stale entry is gone
-            assert!(!path_in(&d, "t1").exists());
+            // saved again as the recording is now, the old entry goes
+            save(&d, "t1", &other, &signal()).unwrap();
+            assert!(!path_in(&d, "t1", &src()).exists());
+            assert!(load(&d, "t1", &other).is_some());
             save(&d, "t1", &src(), &signal()).unwrap();
         }
         assert!(load(&d, "t1", &src()).is_some());
@@ -248,16 +242,16 @@ mod tests {
     }
 
     #[test]
-    fn a_cut_entry_misses() {
+    fn a_cut_entry_misses_and_goes() {
         let d = dir("cut");
-        save(&d, "t1", &src(), &signal()).unwrap();
-        let p = path_in(&d, "t1");
+        let p = save(&d, "t1", &src(), &signal()).unwrap();
         let len = fs::metadata(&p).unwrap().len();
         let f = fs::OpenOptions::new().write(true).open(&p).unwrap();
         f.set_len(len - 4).unwrap();
         drop(f);
         assert!(load(&d, "t1", &src()).is_none());
-        fs::write(&p, b"pkf32au").unwrap();
+        assert!(!p.exists());
+        fs::write(&p, b"LSC1").unwrap();
         assert!(load(&d, "t1", &src()).is_none());
         let _ = fs::remove_dir_all(&d);
     }
@@ -265,19 +259,29 @@ mod tests {
     #[test]
     fn prune_keeps_the_newest_under_the_cap() {
         let d = dir("prune");
-        let x = vec![0.25f32; 1000]; // about 4 kB an entry
+        let x: Vec<f32> = (0..20_000)
+            .map(|i| ((i * 7919) % 4001) as f32 / 32768.0)
+            .collect();
         for id in ["a", "b", "c", "gone"] {
             save(&d, id, &src(), &x).unwrap();
         }
-        fs::write(d.join("a.f32.part"), b"half").unwrap();
-        let one = fs::metadata(path_in(&d, "a")).unwrap().len();
+        fs::write(d.join("a-0123456789abcdef.lsnip.part"), b"half").unwrap();
+        fs::write(d.join("a.f32"), b"0.9.8's").unwrap();
+        let one = fs::metadata(path_in(&d, "a", &src())).unwrap().len();
         // newest first: a, b, c; room for two
         prune_to(&d, &["a".into(), "b".into(), "c".into()], 2 * one);
-        assert!(path_in(&d, "a").exists() && path_in(&d, "b").exists());
-        assert!(!path_in(&d, "c").exists() && !path_in(&d, "gone").exists());
-        assert!(!d.join("a.f32.part").exists());
+        let left: Vec<String> = entries(&d).into_iter().map(|e| e.0).collect();
+        assert_eq!(left.len(), 2, "{left:?}");
+        assert!(path_in(&d, "a", &src()).exists() && path_in(&d, "b", &src()).exists());
         remove(&d, "a");
-        assert!(!path_in(&d, "a").exists());
+        assert!(!path_in(&d, "a", &src()).exists());
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn ids_with_dashes_are_named_back() {
+        assert_eq!(id_of("r-1-2-0123456789abcdef.lsnip"), Some("r-1-2"));
+        assert_eq!(id_of("r-0123456789abcdef.lsnip.part"), None);
+        assert_eq!(id_of("r.f32"), None);
     }
 }
