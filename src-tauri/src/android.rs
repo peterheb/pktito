@@ -712,6 +712,27 @@ fn kept_as<'a>(
     Ok(Some((PathBuf::from(dir), id, src)))
 }
 
+/// Engine.adoptKept(dir, from, to): transcript to takes transcript from's
+/// kept samples, where it has none (audiocache::adopt).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_net_pktito_app_Engine_adoptKept<'a>(
+    mut unowned: EnvUnowned<'a>,
+    _class: JClass<'a>,
+    dir: JString<'a>,
+    from: JString<'a>,
+    to: JString<'a>,
+) {
+    unowned
+        .with_env(|env| -> jni::errors::Result<()> {
+            let dir = PathBuf::from(dir.try_to_string(env)?);
+            let from = from.try_to_string(env)?;
+            let to = to.try_to_string(env)?;
+            audiocache::adopt(&dir, &from, &to);
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 /// Engine.pruneKept(dir, keep): the cache's samples (audiocache) of every
 /// transcript but keep's, the recent list's ids newest first, let go, and the
 /// oldest past its cap.

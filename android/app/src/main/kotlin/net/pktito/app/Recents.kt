@@ -100,12 +100,10 @@ object Recents {
     fun kept(context: Context, id: String, uri: Uri): Engine.Kept {
         // a transcript of the same file before this one, which this one takes
         // the place of on the list (recent.rs, add): its recording is this
-        // one's, if it hasn't changed since (audiocache.rs, load)
-        val mine = File(heard(context), "$id.f32")
-        if (!mine.isFile)
-            items
-                .firstOrNull { it.uri == uri && it.id != id }
-                ?.let { File(heard(context), "${it.id}.f32").renameTo(mine) }
+        // one's, if it hasn't changed since (audiocache.rs, adopt and load)
+        items
+            .firstOrNull { it.uri == uri && it.id != id }
+            ?.let { Engine.adoptKept(heard(context).path, it.id, id) }
         val copy = copyOf(context, id)
         val (size, modified) = if (copy.isFile) copy.length() to 0L else stamp(context, uri)
         return Engine.Kept(heard(context).path, id, uri.toString(), size, modified)

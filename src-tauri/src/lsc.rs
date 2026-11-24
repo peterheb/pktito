@@ -300,6 +300,28 @@ mod tests {
         let _ = std::fs::remove_file(p);
     }
 
+    /// LSC_FILE=path: read a file, as from a device's cache, and say what it
+    /// holds (cargo test --release lsc::tests::a_named_file -- --ignored
+    /// --nocapture).
+    #[test]
+    #[ignore]
+    fn a_named_file() {
+        let p = std::env::var("LSC_FILE").expect("LSC_FILE");
+        let f = File::open(&p).unwrap();
+        let len = f.metadata().unwrap().len();
+        let (rate, x) = read(&f, len).expect("a whole LSC1 file");
+        let rms =
+            (x.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / x.len().max(1) as f64).sqrt();
+        println!(
+            "{p}: {rate} Hz, {} samples ({:.1} s), {:.2} bits a sample, rms {:.4}, 16-bit {}",
+            x.len(),
+            x.len() as f64 / rate as f64,
+            len as f64 * 8.0 / x.len().max(1) as f64,
+            rms,
+            sixteen_bit(&x)
+        );
+    }
+
     #[test]
     fn nothing_is_a_file_too() {
         let (p, f, len) = file("empty", &[]);

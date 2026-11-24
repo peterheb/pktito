@@ -115,6 +115,23 @@ fn entries(dir: &Path) -> Vec<(String, PathBuf)> {
         .collect()
 }
 
+/// Gives transcript `to` the samples kept for transcript `from`, where `to`
+/// has none: a new transcript of the same recording takes the old one's
+/// place on the recent list (recent.rs, add). Whether they are still the
+/// recording's, load says, by the name's hash.
+pub fn adopt(dir: &Path, from: &str, to: &str) {
+    let list = entries(dir);
+    if from == to || list.iter().any(|e| id_of(&e.0) == Some(to)) {
+        return;
+    }
+    for (name, p) in list {
+        if id_of(&name) == Some(from) {
+            let key = &name[from.len()..];
+            let _ = fs::rename(&p, dir.join(format!("{to}{key}")));
+        }
+    }
+}
+
 /// Lets go of transcript id's samples: the transcript is deleted.
 pub fn remove(dir: &Path, id: &str) {
     for (name, p) in entries(dir) {
@@ -275,6 +292,20 @@ mod tests {
         assert!(path_in(&d, "a", &src()).exists() && path_in(&d, "b", &src()).exists());
         remove(&d, "a");
         assert!(!path_in(&d, "a", &src()).exists());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_new_transcript_adopts_the_old_ones_samples() {
+        let d = dir("adopt");
+        save(&d, "old", &src(), &signal()).unwrap();
+        adopt(&d, "old", "new");
+        assert!(load(&d, "old", &src()).is_none());
+        assert_eq!(load(&d, "new", &src()).unwrap().len(), signal().len());
+        // not over samples of its own
+        save(&d, "other", &src(), &[0.5]).unwrap();
+        adopt(&d, "other", "new");
+        assert_eq!(load(&d, "new", &src()).unwrap().len(), signal().len());
         let _ = fs::remove_dir_all(&d);
     }
 

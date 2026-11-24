@@ -201,6 +201,9 @@ object Engine {
      */
     @JvmStatic external fun pruneKept(dir: String, keep: String)
 
+    /** Transcript to takes transcript from's kept recording, where it has none (audiocache.rs). */
+    @JvmStatic external fun adoptKept(dir: String, from: String, to: String)
+
     @JvmStatic external fun keepSpeakers(data: String, id: String, transcript: String)
 
     /**
