@@ -411,6 +411,22 @@ async function refresh() {
   dl = st.download;
   render();
   pump();
+  upgrade();
+}
+
+/* A retired model's successor (st.upgrade: Parakeet Ultra in v3's place as
+   Multilingual, from 0.9.9) downloads by itself, while no other download is
+   under way, and the old model transcribes until it is here; then one line
+   says it took the place, once (Peter, 2026-11-23). */
+function upgrade() {
+  if (st.replaced) {
+    const m = inUse();
+    st.replaced = null;
+    invoke("seen_replaced").catch(() => {});
+    if (m) toast(t("models.replaced", { label: labelOf(m) }));
+  }
+  const m = st.upgrade && st.catalog.find((x) => x.name === st.upgrade);
+  if (m && !dl) startDownload(m);
 }
 
 const current = () => files.find((f) => f.id === sel) || null;
@@ -5289,6 +5305,7 @@ async function start() {
     recent = [];
   }
   render();
+  upgrade();
   const given = await invoke("initial_files");
   if (given.length) await openPaths(given);
 }

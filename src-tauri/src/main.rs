@@ -195,6 +195,13 @@ struct Offer {
 struct Status {
     /// The catalog model in use, by name.
     model: Option<String>,
+    /// The model to download by itself, a retired one's successor
+    /// (model::successor_wanted), which the window starts while no other
+    /// download is under way.
+    upgrade: Option<&'static str>,
+    /// The retired model whose successor took its place, until the window
+    /// has said so (seen_replaced).
+    replaced: Option<String>,
     /// A model file of the user's own, used instead when set.
     model_file: Option<PathBuf>,
     /// There is a model on this computer to transcribe with.
@@ -420,6 +427,33 @@ fn settle_idle(state: &AppState, dir: &Path) {
     }
 }
 
+/// A retired model's successor in its place, once it is here (model::retire),
+/// while nothing transcribes: the engine lets go of the retired model's
+/// file first, as Delete has it (delete_model).
+fn retire_idle(state: &AppState, data: &Path) {
+    if state.transcribing.lock().unwrap().is_some() {
+        return;
+    }
+    let Ok(mut slot) = state.engine.try_lock() else {
+        return;
+    };
+    let dir = data.join("models");
+    let held = slot.as_ref().is_some_and(|en| {
+        model::RETIRED.iter().any(|r| {
+            [
+                model::file_in(&dir, &r.entry),
+                model::slim_in(&dir, &r.entry),
+            ]
+            .iter()
+            .any(|f| model::same_file(&en.path, f))
+        })
+    });
+    if model::successor_wanted(data).is_none() && held {
+        *slot = None;
+    }
+    model::retire(data, |_| false);
+}
+
 #[tauri::command]
 fn status(app: AppHandle, state: State<'_, AppState>) -> Result<Status, Problem> {
     let data = data_dir(&app)?;
@@ -431,6 +465,8 @@ fn status(app: AppHandle, state: State<'_, AppState>) -> Result<Status, Problem>
     }
     let dir = data.join("models");
     settle_idle(&state, &dir);
+    retire_idle(&state, &data);
+    let s = model::load_settings(&data);
     let in_package = data_in_package(&data);
     let download = state
         .download
@@ -441,7 +477,13 @@ fn status(app: AppHandle, state: State<'_, AppState>) -> Result<Status, Problem>
         .filter(|d| d.step != "done" && d.step != "cancelled");
     Ok(Status {
         ready: model::usable(&data, &s).is_some(),
-        model: s.model,
+        upgrade: model::successor_wanted(&data).map(|e| e.name),
+        replaced: s.replaced,
+        // a retired model, until its successor takes its place, as the
+        // successor: the window names the place, which is the successor's
+        model: s
+            .model
+            .map(|m| model::retired(&m).map_or(m.clone(), |r| r.by.to_string())),
         model_file: s.model_file,
         catalog: model::CATALOG
             .iter()
@@ -479,6 +521,15 @@ fn status(app: AppHandle, state: State<'_, AppState>) -> Result<Status, Problem>
             have: model::diarizer_file(&data).is_some(),
         }),
     })
+}
+
+/// The window has said that a retired model's successor took its place.
+#[tauri::command]
+fn seen_replaced(app: AppHandle) -> Result<(), Problem> {
+    let data = data_dir(&app)?;
+    let mut s = model::load_settings(&data);
+    s.replaced = None;
+    Ok(model::save_settings(&data, &s)?)
 }
 
 #[tauri::command]
@@ -562,6 +613,9 @@ fn download_model(app: AppHandle, state: State<'_, AppState>, name: String) -> R
             let _ = tell.emit("download", s);
         },
         move |_| {
+            if let Ok(data) = data_dir(&done) {
+                retire_idle(&done.state::<AppState>(), &data);
+            }
             if fresh {
                 if let Ok(data) = data_dir(&done) {
                     let mut s = model::load_settings(&data);
@@ -2403,6 +2457,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             status,
             set_prefs,
+            seen_replaced,
             npu_notice,
             credits,
             choose_model,

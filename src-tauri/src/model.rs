@@ -245,9 +245,15 @@ pub struct Part {
 //   2026-11-08).
 include!(concat!(env!("OUT_DIR"), "/catalog.rs"));
 
-/// The models models.pktito.net serves: pktito-tools' conversions of NVIDIA's
-/// checkpoints (CC-BY-4.0), as pktito 22fa0b1 writes them, with what the
-/// window says of each; what each one does is from NVIDIA's model cards.
+/// The models models.pktito.net serves that the window offers:
+/// pktito-tools' conversions of NVIDIA's checkpoints and of Moondream's
+/// Parakeet Ultra, post-trained from NVIDIA's v3 (CC-BY-4.0), with what the
+/// window says of each; what each one does is from its model card.
+/// Multilingual is Ultra from 0.9.9: on FLEURS's 25 languages its word error
+/// rate is 15.8% below v3's (12.62% to 10.62%, better in 23 of them), and on
+/// long recordings 18% below v3's with the retry on (pktito's PKT-47, Studio,
+/// 2026-11-17). English stays v2, which is ahead of Ultra on LibriSpeech
+/// (1.51% to 1.82%).
 pub const CATALOG: &[Entry] = &[
     Entry {
         name: "parakeet-tdt-0.6b-v2",
@@ -259,16 +265,91 @@ pub const CATALOG: &[Entry] = &[
         editions: PARAKEET_TDT_0_6B_V2,
     },
     Entry {
-        name: "parakeet-tdt-0.6b-v3",
+        name: "parakeet-ultra",
         key: "multilingual",
         label: "Multilingual",
         about: "25 European languages",
-        languages: PARAKEET_TDT_0_6B_V3_LANGUAGES,
+        languages: PARAKEET_ULTRA_LANGUAGES,
         // the model card's table of each language's word error rate
+        accuracy: "https://huggingface.co/moondream/parakeet-ultra#fleurs",
+        editions: PARAKEET_ULTRA,
+    },
+];
+
+/// A model the window offered once, and the one that took its place: its
+/// files are still read where they are here, a transcription runs on it
+/// until the new one is (usable), and once the new one has downloaded it is
+/// deleted (retire). pktito-cli still downloads it by name.
+pub struct Retired {
+    pub entry: Entry,
+    pub by: &'static str,
+}
+
+/// v3, Multilingual until 0.9.9, whose place Parakeet Ultra took (Peter,
+/// 2026-11-23: in its place by itself, with a line to say so).
+pub const RETIRED: &[Retired] = &[Retired {
+    entry: Entry {
+        name: "parakeet-tdt-0.6b-v3",
+        key: "multilingual",
+        label: "v3",
+        about: "the earlier Multilingual",
+        languages: PARAKEET_TDT_0_6B_V3_LANGUAGES,
         accuracy: "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3#multilingual-asr",
         editions: PARAKEET_TDT_0_6B_V3,
     },
-];
+    by: "parakeet-ultra",
+}];
+
+/// A retired model by its name.
+pub fn retired(name: &str) -> Option<&'static Retired> {
+    RETIRED.iter().find(|r| r.entry.name == name)
+}
+
+/// The model a transcription runs on for the name settings give: the
+/// catalog's, or a retired one's until its successor is here.
+pub fn in_use(dir: &Path, name: &str) -> Option<&'static Entry> {
+    if let Some(e) = entry(name) {
+        return Some(e);
+    }
+    let r = retired(name)?;
+    let by = entry(r.by)?;
+    Some(if have_any(dir, by) { by } else { &r.entry })
+}
+
+/// The successor to download, by itself, where the model settings name is a
+/// retired one: the window offers the successor in its place. A retired
+/// model that is only here, which pktito-cli may have downloaded by name, is
+/// left alone.
+pub fn successor_wanted(data: &Path) -> Option<&'static Entry> {
+    let s = load_settings(data);
+    let by = entry(retired(s.model.as_deref()?)?.by)?;
+    (!have_any(&data.join("models"), by)).then_some(by)
+}
+
+/// Once a retired model's successor is here, where settings name the
+/// retired one: they name the successor, the retired model's files go
+/// where nothing maps them (mapped, the caller's: the engine may hold the
+/// file), and it is returned, for the line that says so (Settings::replaced
+/// keeps it until the window has shown it). None otherwise.
+pub fn retire(data: &Path, mapped: impl Fn(&Path) -> bool) -> Option<&'static Retired> {
+    let dir = data.join("models");
+    let mut s = load_settings(data);
+    let r = retired(s.model.as_deref()?)?;
+    let by = entry(r.by)?;
+    if !have_any(&dir, by) {
+        return None;
+    }
+    s.model = Some(by.name.to_string());
+    s.replaced = Some(r.entry.name.to_string());
+    save_settings(data, &s).ok()?;
+    for p in editions::parts(&r.entry) {
+        if !mapped(&editions::installed(&dir, p)) {
+            editions::remove_part(&dir, p);
+        }
+    }
+    editions::forget(&dir, &r.entry);
+    Some(r)
+}
 
 pub fn entry(name: &str) -> Option<&'static Entry> {
     CATALOG.iter().find(|e| e.name == name)
@@ -391,8 +472,8 @@ pub fn usable(data: &Path, s: &Settings) -> Option<PathBuf> {
     if let Some(p) = s.model_file.as_ref().filter(|p| p.is_file()) {
         return Some(p.clone());
     }
-    let e = entry(s.model.as_deref()?)?;
-    file_of(&data.join("models"), e)
+    let dir = data.join("models");
+    file_of(&dir, in_use(&dir, s.model.as_deref()?)?)
 }
 
 /// e's model file in dir that runs here (runs), if one does.
@@ -617,6 +698,9 @@ pub struct Settings {
     pub model_file: Option<PathBuf>,
     /// The catalog model model_file is a copy of, where it is one (copy_of).
     pub model_file_is: Option<String>,
+    /// A retired model that settings named, until the window has said its
+    /// successor took its place (retire).
+    pub replaced: Option<String>,
     pub prefs: Prefs,
     pub window: Option<[f64; 2]>,
 }
@@ -1276,8 +1360,27 @@ mod tests {
     /// each with its languages
     #[test]
     fn catalog_is_models_json() {
+        // and every model it offers no longer is a retired one, which
+        // names its successor
         let names: Vec<&str> = CATALOG.iter().map(|e| e.name).collect();
-        assert_eq!(names, MODELS);
+        let offered: Vec<&str> = MODELS
+            .iter()
+            .copied()
+            .filter(|m| retired(m).is_none())
+            .collect();
+        assert_eq!(names, offered);
+        for r in RETIRED {
+            assert!(
+                MODELS.contains(&r.entry.name),
+                "{}: not in models.json",
+                r.entry.name
+            );
+            assert!(
+                entry(r.by).is_some(),
+                "{}: its successor isn't offered",
+                r.entry.name
+            );
+        }
         // the window chooses a model by its languages
         for e in CATALOG {
             assert!(
@@ -1382,18 +1485,60 @@ mod tests {
         assert!(have(&dir, e));
     }
 
+    /// v3 in use: it transcribes until Ultra is here, Ultra is the one to
+    /// download, and once it is here it takes v3's place, v3's file goes,
+    /// and the line that says so is due once. A v3 only on disk, which the
+    /// window doesn't use, is left alone.
+    #[test]
+    fn a_retired_model_gives_way_to_its_successor_once_it_is_here() {
+        let data = scratch("retire");
+        let dir = data.join("models");
+        let (v3, ultra) = (&RETIRED[0].entry, entry(RETIRED[0].by).unwrap());
+        downloaded(&data, v3);
+        let mut s = load_settings(&data);
+        s.model = Some(v3.name.into());
+        save_settings(&data, &s).unwrap();
+        assert_eq!(usable(&data, &s), Some(file_in(&dir, v3)));
+        assert_eq!(successor_wanted(&data).map(|e| e.name), Some(ultra.name));
+        assert!(retire(&data, |_| false).is_none());
+        downloaded(&data, ultra);
+        assert!(successor_wanted(&data).is_none());
+        assert_eq!(
+            retire(&data, |_| false).map(|r| r.entry.name),
+            Some(v3.name)
+        );
+        let s = load_settings(&data);
+        assert_eq!(
+            (s.model.as_deref(), s.replaced.as_deref()),
+            (Some(ultra.name), Some(v3.name))
+        );
+        assert!(!have(&dir, v3));
+        assert_eq!(usable(&data, &s), Some(file_in(&dir, ultra)));
+        assert!(retire(&data, |_| false).is_none());
+        // v3 downloaded by pktito-cli beside v2 in use
+        downloaded(&data, v3);
+        choose_file(&data, &file_in(&dir, &CATALOG[0])).ok();
+        let mut s = load_settings(&data);
+        s.model = Some(CATALOG[0].name.into());
+        save_settings(&data, &s).unwrap();
+        assert!(successor_wanted(&data).is_none());
+        assert!(retire(&data, |_| false).is_none());
+        assert!(have(&dir, v3));
+        let _ = fs::remove_dir_all(&data);
+    }
+
     #[test]
     fn deleting_the_model_in_use_puts_another_downloaded_one_in_its_place() {
         let data = scratch("delete");
-        let (v2, v3) = (&CATALOG[0], &CATALOG[1]);
+        let (v2, multi) = (&CATALOG[0], &CATALOG[1]);
         downloaded(&data, v2);
-        downloaded(&data, v3);
+        downloaded(&data, multi);
         choose_file(&data, &file_in(&data.join("models"), v2)).unwrap();
-        assert_eq!(delete(&data, v2).unwrap().map(|e| e.name), Some(v3.name));
+        assert_eq!(delete(&data, v2).unwrap().map(|e| e.name), Some(multi.name));
         assert!(!have(&data.join("models"), v2));
-        assert_eq!(load_settings(&data).model.as_deref(), Some(v3.name));
+        assert_eq!(load_settings(&data).model.as_deref(), Some(multi.name));
         // the last one: none in use, and the window back to choosing one
-        assert!(delete(&data, v3).unwrap().is_none());
+        assert!(delete(&data, multi).unwrap().is_none());
         let s = load_settings(&data);
         assert_eq!((usable(&data, &s), s.model), (None, None));
         let _ = fs::remove_dir_all(&data);
@@ -1402,11 +1547,11 @@ mod tests {
     #[test]
     fn deleting_a_model_not_in_use_leaves_the_one_in_use() {
         let data = scratch("delete-other");
-        let (v2, v3) = (&CATALOG[0], &CATALOG[1]);
+        let (v2, multi) = (&CATALOG[0], &CATALOG[1]);
         downloaded(&data, v2);
-        downloaded(&data, v3);
+        downloaded(&data, multi);
         choose_file(&data, &file_in(&data.join("models"), v2)).unwrap();
-        assert!(delete(&data, v3).unwrap().is_none());
+        assert!(delete(&data, multi).unwrap().is_none());
         assert_eq!(load_settings(&data).model.as_deref(), Some(v2.name));
         // a file of the user's own in use: the catalog model under it gives
         // way, and the window has no change to tell

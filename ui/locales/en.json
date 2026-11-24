@@ -66,6 +66,7 @@
   "catalog.english.about": "English only",
   "catalog.multilingual": "Multilingual",
   "catalog.multilingual.about": "25 European languages",
+  "models.replaced": "{label} is now Parakeet Ultra, with fewer errors in 23 of its 25 languages",
 
   "models.choose": "Choose a model",
   "models.named": "{label} model",

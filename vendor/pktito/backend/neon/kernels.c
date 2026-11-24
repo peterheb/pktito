@@ -1,6 +1,6 @@
 /* The NEON backends: AArch64's SIMD, for every ARMv8 core from the A53 up.
  *
- * This file is five backends. Built as backend/neon it asks for ARMv8.0
+ * This file is six backends. Built as backend/neon it asks for ARMv8.0
  * and nothing more, which is what the A53 (Pi 3, Zero 2 W) and the A72 (Pi
  * 4) have; built as backend/neon-dp (that directory's kernels.c includes
  * this one with PK_NEON_DOTPROD) it multiplies int8 with SDOT, ARMv8.2's
@@ -14,9 +14,13 @@
  * V1 to V3 have both as well); and built as backend/neon-i8mm
  * (PK_NEON_I8MM) the same, without SVE, for the cores with I8MM alone
  * where its tile is the faster (the Galaxy S24's big cores and S25's, the
- * first Snapdragon X's).
- * The int8 product is the only kernel where they differ: the rest is fp32,
- * the same instructions on every core.
+ * first Snapdragon X's); and built as backend/neon-sme (PK_NEON_SME) a
+ * product of 16 columns or more is SME2's SMOPA's, a panel by 16 columns
+ * an instruction, where a cluster's SME unit gives its cores more than
+ * their own SDOT (the M4 Pro), and the float product of two columns or
+ * more its FMOPA's.
+ * The int8 product is the kernel where they differ, and in neon-sme the
+ * float product: the rest is fp32, the same instructions on every core.
  *
  * Every kernel computes backend/ref's bits (tests/kcheck). The int8
  * products' inner sums are integers, exact in any order; their few float
@@ -31,6 +35,10 @@
 #include <arm_neon.h>
 #include <math.h>
 #include <string.h>
+#ifdef PK_NEON_SME
+#include <arm_sme.h>
+#include <stdatomic.h>
+#endif
 
 /* neon-sve and neon-i8mm: the 4-column tiles on SMMLA (q8_mm4) */
 #if defined(PK_NEON_SVE) || defined(PK_NEON_I8MM)
@@ -1343,8 +1351,8 @@ static void q8_cols(float *out, size_t os, const int8_t *w, const float *ws, con
 
 /* Column blocks; in each, panel by panel, each in its two halves of 8 rows,
  * PK_Q8_NC columns at a time across the half. */
-static void k_gemm_q8(float *out, size_t os, const int8_t *w, const float *ws, const float *bias,
-                      uint32_t rows, const pk_act *a, int add) {
+static void q8_neon(float *out, size_t os, const int8_t *w, const float *ws, const float *bias,
+                    uint32_t rows, const pk_act *a, int add) {
     const uint32_t n = a->n, nb = n / a->qb;
 #ifdef PK_Q8_KCHUNK
     if (n > PK_Q8_KCHUNK && PK_Q8_KCHUNK % a->qb == 0 && rows <= PK_Q8_KCHUNK_ROWS && a->T > 1) {
@@ -1365,6 +1373,265 @@ static void k_gemm_q8(float *out, size_t os, const int8_t *w, const float *ws, c
         q8_cols(out, os, w, ws, bias, rows, a, add, c0, a->T - c0 < cb ? a->T : c0 + cb, 0, nb,
                 NULL, cb);
 }
+
+#ifdef PK_NEON_SME
+/* SME2 (the neon-sme build). SMOPA multiplies one vector of signed bytes
+ * by another into a tile of exact int32 sums: ZA[i][j] += the sum over k <
+ * 4 of zn[4i + k] zm[4j + k]. At a streaming vector of 512 bits, the one
+ * this is written for (core/os.c's "sme2" asks for it), a vector is 64
+ * bytes and a tile 16 by 16: zn is a panel's group as the file holds it,
+ * 4 inputs of each of 16 rows (core/pkf.h), zm the same 4 inputs of each
+ * of 16 columns, and the tile the panel by those columns - 1024
+ * multiply-adds an instruction where SDOT's is 16. The activations are a
+ * column after another, so sme_pack lays 16 columns out as zm first.
+ *
+ * A block's qb / 4 SMOPAs leave its sums in a tile, and the drain takes
+ * them to float as ref does: SCVTF, then one fused multiply-add by the
+ * block's 16 scales into a float tile, each output's chain in ref's order.
+ * The drain is most of the work at blocks of 32 (8 SMOPAs to 16 rows
+ * read, converted and accumulated), so block b's SMOPAs go to int tile b %
+ * 2 while block b - 1's tile drains, the two overlapping in the unit: one
+ * thread ran 0.73 T multiply-adds a second so on registers against 0.62
+ * to 0.63 T with one tile (CLIMB.md, 2026-10-24), and 0.78 to 0.80 T here
+ * with its loads and its packing, where SDOT's tile above does 0.19
+ * (2026-11-23).
+ *
+ * The SME unit is not a core's: a cluster's cores share one, and a
+ * thread in streaming mode waits its turn at it. An M4 Pro's gives one
+ * thread 0.79 T, two 1.07 T together, three 1.18 and four 1.22, where a
+ * core's own SDOT is 0.18: a unit's third thread adds less there than it
+ * would on its NEON, and a cluster of six with every thread on its unit
+ * is slower than its six cores' SDOT (an M5 Ultra's 36 threads, 10%
+ * behind neon-dp end to end). So a unit is two threads' at a time and a
+ * call that finds it taken is SDOT's (sme_enter below; CLIMB.md,
+ * 2026-11-23). backend/kernels.c's probe on macOS is one thread's, which
+ * has a unit to itself. */
+
+/* The most inputs of a product that packs its own columns (k_gemm_q8), the
+ * model's widest (the feed-forward's down product and the subsampling's
+ * projection): 16 columns of them are 64 KB of the thread's own. */
+#define PK_SME_N 4096
+
+/* pk_k_act_pack (kernels.h): columns [t0, t0 + 16) of a, those past its
+ * last as zeros, as SMOPA's second operand: group g's 64 bytes are its 4
+ * inputs of column t0, then of t0 + 1, and so on; and beside them each
+ * block's 16 scales. Four columns' 16 inputs are a 4 by 4 transpose of
+ * 32-bit words. NEON, on the thread's own core, before it enters streaming
+ * mode: 28 to 32 GB/s (CLIMB.md, 2026-11-23). */
+static void k_act_pack(int8_t *xp, float *dp, const pk_act *a, uint32_t t0) {
+    static const int8_t zero[16] = { 0 };
+    const uint32_t n = a->n, nb = n / a->qb;
+    const int8_t *col[16];
+    size_t at[16];                   /* all ones, or 0 for a column of zeros: its 16 bytes again */
+    for (uint32_t j = 0; j < 16; j++) {
+        col[j] = t0 + j < a->T ? a->q + (size_t)(t0 + j) * n : zero;
+        at[j] = t0 + j < a->T ? ~(size_t)0 : 0;
+    }
+    for (uint32_t k = 0; k < n; k += 16) {
+        int8_t *o = xp + (size_t)(k / 4) * 64;
+        for (uint32_t j = 0; j < 16; j += 4) {
+            const int32x4_t r0 = vreinterpretq_s32_s8(vld1q_s8(col[j] + (k & at[j])));
+            const int32x4_t r1 = vreinterpretq_s32_s8(vld1q_s8(col[j + 1] + (k & at[j + 1])));
+            const int32x4_t r2 = vreinterpretq_s32_s8(vld1q_s8(col[j + 2] + (k & at[j + 2])));
+            const int32x4_t r3 = vreinterpretq_s32_s8(vld1q_s8(col[j + 3] + (k & at[j + 3])));
+            /* words 0 and 2 of each column, then 1 and 3, a pair of columns apart */
+            const int64x2_t e01 = vreinterpretq_s64_s32(vtrn1q_s32(r0, r1));
+            const int64x2_t o01 = vreinterpretq_s64_s32(vtrn2q_s32(r0, r1));
+            const int64x2_t e23 = vreinterpretq_s64_s32(vtrn1q_s32(r2, r3));
+            const int64x2_t o23 = vreinterpretq_s64_s32(vtrn2q_s32(r2, r3));
+            vst1q_s8(o + 4 * j, vreinterpretq_s8_s64(vtrn1q_s64(e01, e23)));
+            vst1q_s8(o + 64 + 4 * j, vreinterpretq_s8_s64(vtrn1q_s64(o01, o23)));
+            vst1q_s8(o + 128 + 4 * j, vreinterpretq_s8_s64(vtrn2q_s64(e01, e23)));
+            vst1q_s8(o + 192 + 4 * j, vreinterpretq_s8_s64(vtrn2q_s64(o01, o23)));
+        }
+    }
+    for (uint32_t b = 0; b < nb; b++)
+        for (uint32_t j = 0; j < 16; j++)
+            dp[(size_t)b * 16 + j] = t0 + j < a->T ? a->d[(size_t)(t0 + j) * nb + b] : 0.0f;
+}
+
+/* block bl's SMOPAs into int tile t: the panel's groups by the columns' */
+#define SME_BLOCK(t, bl)                                                                \
+    for (uint32_t g = (bl) * gb; g < ((bl) + 1) * gb; g++)                              \
+        svmopa_za32_s8_m(t, p8, p8, svld1_s8(p8, wp + (size_t)g * 64),                  \
+                         svld1_s8(p8, x + (size_t)g * 64))
+/* int tile t, block bl's sums, into float tile 2 by the block's scales, and
+ * the tile zeroed for the block after next: four rows a step (i, i + 4, i
+ * + 8 and i + 12 are ZA's vectors 4i + t and every sixteenth after it) */
+#define SME_DRAIN(t, bl)                                                                \
+    do {                                                                                \
+        const svfloat32_t db = svld1_f32(p32, d + (size_t)(bl) * 16);                   \
+        for (uint32_t i = 0; i < 4; i++)                                                \
+            svmla_single_za32_f32_vg1x4(4 * i + 2,                                      \
+                svcvt_f32_s32_x4(svread_za32_s32_vg1x4(4 * i + (t))), db);              \
+        svzero_mask_za((t) ? 0x22 : 0x11);                                              \
+    } while (0)
+
+/* nc packed columns (whole sixteens but perhaps the last) by every panel
+ * of the call: xp and dp are sme_pack's, a column block after another. */
+__arm_new("za") __arm_locally_streaming
+static void sme_cols(float *out, size_t os, const int8_t *w, const float *ws, const float *bias,
+                     uint32_t rows, uint32_t n, uint32_t qb, uint32_t nc, int add,
+                     const int8_t *xp, const float *dp) {
+    const svbool_t p8 = svptrue_b8(), p32 = svptrue_b32();
+    const uint32_t nb = n / qb, gb = qb / 4;
+    for (uint32_t c = 0; c < nc; c += 16) {
+        const int8_t *x = xp + (size_t)c * n;
+        const float *d = dp + (size_t)c * nb;
+        const uint32_t nt = nc - c < 16 ? nc - c : 16;
+        for (uint32_t r = 0; r < rows; r += 16) {
+            const int8_t *wp = w + (size_t)r * n;
+            uint32_t b = 1;
+            svzero_za();
+            SME_BLOCK(0, 0);
+            for (; b + 1 < nb; b += 2) {
+                SME_BLOCK(1, b);
+                SME_DRAIN(0, b - 1);
+                SME_BLOCK(0, b + 1);
+                SME_DRAIN(1, b);
+            }
+            if (b < nb) {                           /* an even count's last, in tile 1 */
+                SME_BLOCK(1, b);
+                SME_DRAIN(0, b - 1);
+                SME_DRAIN(1, b);
+            } else
+                SME_DRAIN(0, b - 1);
+            /* the float tile's column j is column c + j's 16 rows */
+            const svfloat32_t sc = svld1_f32(p32, ws + r);
+            for (uint32_t j = 0; j < nt; j++) {
+                float *o = out + (size_t)(c + j) * os + r;
+                svfloat32_t v = svread_ver_za32_f32_m(sc, p32, 2, j);   /* every lane read */
+                v = svmul_f32_x(p32, v, sc);
+                if (bias)
+                    v = svadd_f32_x(p32, v, svld1_f32(p32, bias + r));
+                if (add)
+                    v = svadd_f32_x(p32, svld1_f32(p32, o), v);
+                svst1_f32(p32, o, v);
+            }
+        }
+    }
+}
+#undef SME_BLOCK
+#undef SME_DRAIN
+
+/* A call's last columns, when they are fewer than this, are SDOT's: SMOPA
+ * multiplies 16 whatever it is given, and 16 columns at the 0.30 T a
+ * thread gets of a shared unit cost what 9.7 do at SDOT's 0.18 T
+ * (CLIMB.md, 2026-11-23). */
+#define PK_SME_SHORT 10
+
+/* The columns of a call that SMOPA takes, in sixteens: a last group of
+ * PK_SME_SHORT or more is padded with zeros to 16, whose scales of 0 keep
+ * their chains at 0 and which are not written out. The rest are the NEON
+ * tiles': a short last group, and the decoder's one column a call. */
+static uint32_t sme_takes(uint32_t T) { return T % 16 >= PK_SME_SHORT ? T : T & ~15u; }
+
+/* a's columns from Ts on, by SDOT's tiles */
+static void sme_rest(float *out, size_t os, const int8_t *w, const float *ws, const float *bias,
+                     uint32_t rows, const pk_act *a, int add, uint32_t Ts) {
+    const uint32_t n = a->n, nb = n / a->qb;
+    const pk_act rest = { a->q + (size_t)Ts * n, a->d + (size_t)Ts * nb, n, a->qb, a->T - Ts };
+    if (Ts < a->T)
+        q8_neon(out + (size_t)Ts * os, os, w, ws, bias, rows, &rest, add);
+}
+
+/* A unit's threads at a time, a cluster's others on SDOT: 2 is the
+ * fastest of 1, 2, 3 and 4 on an M5 Ultra's clusters of six (ten minutes
+ * of speech at 36 threads in 0.94 s, 0.97, 1.01 and 1.09, where neon-dp
+ * takes 1.20 and every thread on its unit 1.27) and on a base M4's four P
+ * and six E (3.77 s against 3.84 with 3 and 4.22 with all), and inside
+ * the rounds' spread of 3 and of all on an M4 Pro's clusters of four
+ * (CLIMB.md, 2026-11-23). */
+#define PK_SME_THREADS 2
+
+/* The columns a call that found its unit taken gives SDOT before it asks
+ * again, so that it is on SMOPA from the moment a place is free and a
+ * product does not wait on a thread at a third of the speed. A call that
+ * has a place keeps it to its last column: each sme_cols is a start and
+ * stop of streaming mode, which in pieces of 48 cost 2 to 5% at an M5
+ * Ultra's 12 threads. 16 against 48: 0.938 and 0.943 s there at 36
+ * threads, 3.77 and 3.81 on a base M4 (CLIMB.md, 2026-11-23). A multiple
+ * of 16, as the packed columns are laid. */
+#define PK_SME_PIECE 16
+
+/* the threads in SMOPA on a cluster's unit, a cache line a cluster */
+static struct {
+    _Alignas(64) atomic_int in;
+} sme_unit[32];
+
+/* A place at the unit of the cluster the thread is on, which sme_leave
+ * gives back, or -1 where PK_SME_THREADS have it. A thread the system
+ * moves keeps the place it took: the count is of calls and at times a
+ * little off, which costs time and never a bit. */
+static int sme_enter(void) {
+    const int u = pk_os_cluster() % 32;
+    if (atomic_fetch_add(&sme_unit[u].in, 1) < PK_SME_THREADS)
+        return u;
+    atomic_fetch_sub(&sme_unit[u].in, 1);
+    return -1;
+}
+
+static void sme_leave(int u) { atomic_fetch_sub(&sme_unit[u].in, 1); }
+
+/* pk_k_gemm_q8_packed: the columns as k_act_pack left them, a product's
+ * packed once for all its calls (core/passes.c). SMOPA's from the first
+ * column at which the unit has a place, SDOT's in pieces until then. */
+static void k_gemm_q8_packed(float *out, size_t os, const int8_t *w, const float *ws,
+                             const float *bias, uint32_t rows, const pk_act *a, int add,
+                             const int8_t *xp, const float *dp) {
+    const uint32_t n = a->n, nb = n / a->qb, Ts = sme_takes(a->T);
+    for (uint32_t t = 0; t < Ts;) {
+        const int u = sme_enter();
+        if (u >= 0) {
+            sme_cols(out + (size_t)t * os, os, w, ws, bias, rows, n, a->qb, Ts - t, add,
+                     xp + (size_t)t * n, dp + (size_t)t * nb);
+            sme_leave(u);
+            break;
+        }
+        const uint32_t nc = Ts - t < PK_SME_PIECE ? Ts - t : PK_SME_PIECE;
+        const pk_act piece = { a->q + (size_t)t * n, a->d + (size_t)t * nb, n, a->qb, nc };
+        q8_neon(out + (size_t)t * os, os, w, ws, bias, rows, &piece, add);
+        t += nc;
+    }
+    sme_rest(out, os, w, ws, bias, rows, a, add, Ts);
+}
+
+/* pk_k_gemm_q8: a call that packs its own columns, as many sixteens at a
+ * time as the thread's 64 KB holds (4 at 1024 inputs), each of those
+ * SMOPA's where the unit has a place as it comes to them and SDOT's where
+ * not: the diarizer's products, and any caller with no packed columns to
+ * give. One thread loses a third of SMOPA's rate to the packing in slices
+ * of 64 rows (511 to 578 G against 786 to 804, CLIMB.md, 2026-11-23). An
+ * input wider than PK_SME_N and blocks no multiple of 32 (none of the
+ * model's) are the NEON tiles'. */
+static void k_gemm_q8(float *out, size_t os, const int8_t *w, const float *ws, const float *bias,
+                      uint32_t rows, const pk_act *a, int add) {
+    const uint32_t n = a->n, nb = n / a->qb;
+    static _Thread_local _Alignas(64) int8_t xp[16 * PK_SME_N];
+    static _Thread_local _Alignas(64) float dp[16 * (PK_SME_N / 32)];
+    const uint32_t Ts = n > PK_SME_N || a->qb % 32 ? 0 : sme_takes(a->T);
+    const uint32_t step = 16 * (PK_SME_N / (n < PK_SME_N ? n : PK_SME_N));
+    for (uint32_t t = 0; t < Ts; t += step) {
+        const uint32_t nc = Ts - t < step ? Ts - t : step;
+        const int u = sme_enter();
+        if (u >= 0) {
+            for (uint32_t c = 0; c < nc; c += 16)
+                k_act_pack(xp + (size_t)c * n, dp + (size_t)c * nb, a, t + c);
+            sme_cols(out + (size_t)t * os, os, w, ws, bias, rows, n, a->qb, nc, add, xp, dp);
+            sme_leave(u);
+        } else {
+            const pk_act piece = { a->q + (size_t)t * n, a->d + (size_t)t * nb, n, a->qb, nc };
+            q8_neon(out + (size_t)t * os, os, w, ws, bias, rows, &piece, add);
+        }
+    }
+    sme_rest(out, os, w, ws, bias, rows, a, add, Ts);
+}
+#else
+static void k_gemm_q8(float *out, size_t os, const int8_t *w, const float *ws, const float *bias,
+                      uint32_t rows, const pk_act *a, int add) {
+    q8_neon(out, os, w, ws, bias, rows, a, add);
+}
+#endif /* PK_NEON_SME */
 
 /* ------------------------------------------------------ float products --- */
 
@@ -1451,6 +1718,154 @@ static void k_gemm_f32(float *out, size_t os, const float *w, uint32_t ld, uint3
     }
 }
 
+#ifdef PK_NEON_SME
+/* The float products on SME's FMOPA (the neon-sme build), which adds the
+ * outer product of two vectors of 16 floats to a tile: ZA[i][j] += zn[i]
+ * zm[j], each element one fused multiply-add - 256 an instruction where
+ * FMLA's is 4. A panel's 16 rows at one k are 16 floats in a row, so zm is
+ * the matrix as it lies; zn is 16 columns' x at that k, and a tile's row j
+ * is then column j's 16 outputs with their chains in ref's order. Up to
+ * four panels take a k's FMOPAs at once, a tile each, which is what keeps
+ * four chains between an element's own two. One thread with a unit to
+ * itself does 470 to 750 G multiply-adds a second at the attention's
+ * shapes where the FMLA tile above does 56 to 65, and an M4 Pro's 12
+ * threads 1600 to 1730 G with four of them here and eight at FMLA,
+ * against 450 to 470 with all at FMLA (CLIMB.md, 2026-11-23).
+ *
+ * Its bits are fmaf's but for a NaN: an instruction that writes ZA honours
+ * FPCR's rounding and its subnormals as FMLA does and generates the default
+ * NaN where FMLA keeps an operand's sign and payload (the Arm ARM, D22.6;
+ * CLIMB.md's probe). A NaN stays one down its chain, so an output is one
+ * here exactly where ref's is, and every other output is ref's bits: the
+ * tiles are folded by FMAX on their way out, which keeps a NaN, and a
+ * block of columns that held one is done again by FMLA. */
+
+/* The longest product FMOPA takes: 16 columns of it turned are 64 KB of
+ * the thread's own. The attention's longest is a chunk's frames, 1024 of
+ * them 82 s; a longer one is FMLA's. */
+#define PK_SME_FN 1024
+
+/* A call's last column, when it is one alone, is FMLA's: FMOPA multiplies
+ * 16 whatever it is given, and a block of the attention's of four columns
+ * or fewer costs it 1660 to 1850 ns on a unit shared with one other thread
+ * and 915 to 1140 ns on its own, where one column costs FMLA 1510 to 2000
+ * ns and two 2180 to 2870 (CLIMB.md, 2026-11-23, by columns). */
+#define PK_SME_FSHORT 2
+
+/* one k of tile p: x's 16 columns by the 16 rows of the panel at wq */
+#define SME_F32_K(p, wq) svmopa_za32_f32_m(p, pg, pg, xv, svld1_f32(pg, (wq) + 16 * (size_t)k))
+/* row j + i of tile p, column c + j + i's outputs of panel r / 16 + p, as
+ * ref ends them: the bias or ref's 0.0f added (a chain can end at -0, which
+ * the sum makes +0), then v > 0 ? v : 0, which FMAXNM is for a NaN too */
+#define SME_F32_ROW(p, i)                                                               \
+    if (j + (i) < nt) {                                                                 \
+        const size_t at = (size_t)(c + j + (i));                                        \
+        svfloat32_t y = svget4_f32(v, i);                                               \
+        y = svadd_f32_x(pg, y, bias ? svld1_f32(pg, bias + at * bs + r + 16 * (p)) : zero); \
+        if (relu)                                                                       \
+            y = svmaxnm_f32_x(pg, y, zero);                                             \
+        svst1_f32(pg, out + at * os + r + 16 * (p), y);                                 \
+    }
+/* tile p out, four rows a read, folded into nan on the way */
+#define SME_F32_OUT(p)                                                                  \
+    for (uint32_t j = 0; j < nt; j += 4) {                                              \
+        const svfloat32x4_t v = svread_hor_za32_f32_vg4(p, j);                          \
+        nan = svmax_f32_x4(nan, v);                                                     \
+        SME_F32_ROW(p, 0) SME_F32_ROW(p, 1) SME_F32_ROW(p, 2) SME_F32_ROW(p, 3)         \
+    }
+
+/* Columns [0, nc) of x by every panel of the call, 16 columns a block, on
+ * FMOPA: the columns it finished, which are nc, or fewer where a block's
+ * tiles held a NaN - that block, the first not counted, is written and is
+ * to be done again. xp is 16 * n floats of the thread's own.
+ *
+ * A block's x is turned first, in ZA itself: 16 k of each column are
+ * loaded across a tile's rows and stored down its columns, 32 instructions
+ * for 256 floats where NEON's 4 by 4 transposes are 256. The values'
+ * product, one group of panels to a turn of a chunk's frames, runs half as
+ * fast with NEON's (300 G against 470 to 600, CLIMB.md, 2026-11-23). The
+ * rows of columns past nc stay the zeros svzero_za left, whose chains stay
+ * 0, and a load past n is masked. */
+__arm_new("za") __arm_locally_streaming
+static uint32_t sme_f32_cols(float *out, size_t os, const float *w, uint32_t ld, uint32_t rows,
+                             uint32_t n, const float *x, size_t xs, uint32_t nc,
+                             const float *bias, size_t bs, int relu, float *xp) {
+    const svbool_t pg = svptrue_b32();
+    const svfloat32_t zero = svdup_f32(0.0f);
+    for (uint32_t c = 0; c < nc; c += 16) {
+        const uint32_t nt = nc - c < 16 ? nc - c : 16;
+        svfloat32x4_t nan = svcreate4_f32(zero, zero, zero, zero);
+        svzero_za();
+        for (uint32_t k = 0; k < n; k += 16) {
+            const svbool_t pk = svwhilelt_b32_u32(k, n);
+            for (uint32_t j = 0; j < nt; j++)
+                svld1_hor_za32(0, j, pk, x + (size_t)(c + j) * xs + k);
+            for (uint32_t i = 0; i < 16 && k + i < n; i++)
+                svst1_ver_za32(0, i, pg, xp + 16 * (size_t)(k + i));
+        }
+        for (uint32_t r = 0; r < rows; r += 64) {
+            const uint32_t np = rows - r < 64 ? (rows - r) / 16 : 4;
+            const float *w0 = w + (size_t)r * ld, *w1 = w0 + (size_t)16 * ld;
+            const float *w2 = w1 + (size_t)16 * ld, *w3 = w2 + (size_t)16 * ld;
+            svzero_za();
+            for (uint32_t k = 0; k < n; k++) {
+                const svfloat32_t xv = svld1_f32(pg, xp + 16 * (size_t)k);
+                SME_F32_K(0, w0);
+                if (np > 1) SME_F32_K(1, w1);
+                if (np > 2) SME_F32_K(2, w2);
+                if (np > 3) SME_F32_K(3, w3);
+            }
+            SME_F32_OUT(0)
+            if (np > 1) SME_F32_OUT(1)
+            if (np > 2) SME_F32_OUT(2)
+            if (np > 3) SME_F32_OUT(3)
+        }
+        const svfloat32_t m = svmax_f32_x(pg, svmax_f32_x(pg, svget4_f32(nan, 0), svget4_f32(nan, 1)),
+                                          svmax_f32_x(pg, svget4_f32(nan, 2), svget4_f32(nan, 3)));
+        if (svptest_any(pg, svcmpuo_f32(pg, m, m)))
+            return c;
+    }
+    return nc;
+}
+#undef SME_F32_K
+#undef SME_F32_ROW
+#undef SME_F32_OUT
+
+/* pk_k_gemm_f32 in the neon-sme build: a call's columns on FMOPA from the
+ * first sixteen at which the unit has a place (sme_enter, the place
+ * SMOPA's threads take), by FMLA (k_gemm_f32, above) in sixteens until
+ * then, and a last one alone by FMLA (PK_SME_FSHORT): the VAD's one column
+ * a call as it streams never leaves NEON. A call whose bias is its out is
+ * FMLA's whole, since a block done again would read the bias it had
+ * written over. */
+static void k_gemm_f32_sme(float *out, size_t os, const float *w, uint32_t ld, uint32_t rows,
+                           uint32_t n, const float *x, size_t xs, uint32_t T,
+                           const float *bias, size_t bs, int relu) {
+    static _Thread_local _Alignas(64) float xp[16 * PK_SME_FN];
+    const uint32_t Ts = n > PK_SME_FN || bias == out ? 0 : T % 16 >= PK_SME_FSHORT ? T : T & ~15u;
+    for (uint32_t t = 0; t < Ts;) {
+        const int u = sme_enter();
+        if (u >= 0) {
+            t += sme_f32_cols(out + (size_t)t * os, os, w, ld, rows, n, x + (size_t)t * xs, xs, Ts - t,
+                              bias ? bias + (size_t)t * bs : NULL, bs, relu, xp);
+            sme_leave(u);
+            if (t == Ts)
+                break;
+        }
+        /* no place at the unit, or a block that held a NaN: FMLA's sixteen */
+        const uint32_t nc = Ts - t < 16 ? Ts - t : 16;
+        k_gemm_f32(out + (size_t)t * os, os, w, ld, rows, n, x + (size_t)t * xs, xs, nc,
+                   bias ? bias + (size_t)t * bs : NULL, bs, relu);
+        t += nc;
+    }
+    if (Ts < T)
+        k_gemm_f32(out + (size_t)Ts * os, os, w, ld, rows, n, x + (size_t)Ts * xs, xs, T - Ts,
+                   bias ? bias + (size_t)Ts * bs : NULL, bs, relu);
+}
+#endif /* PK_NEON_SME */
+
+/* down to here: a caller of the tiles that took them inline outside it
+ * would compile them with the pass on */
 #if defined(__GNUC__) && !defined(__clang__) && defined(PK_NEON_DOTPROD)
 #pragma GCC pop_options
 #endif
@@ -1882,7 +2297,16 @@ static void k_resample(float *y, const float *x, uint32_t nb, uint32_t orig, uin
         }
 }
 
-#if defined(PK_NEON_SVE)
+#if defined(PK_NEON_SME)
+/* SME2 at a streaming vector of 512 bits (core/os.c), where its product
+ * measures the faster with every one of the fastest cores on it at once
+ * (backend/kernels.c): a cluster shares its unit */
+static const char *const needs[] = { "asimddp", "sme2", NULL };
+const pk_kernels pk_kernels_neon_sme = {
+    .id = "neon-sme",
+    .name = "neon-sme (NEON and SME2: SMOPA int8, FMOPA fp32 products)",
+    .competes = 1,
+#elif defined(PK_NEON_SVE)
 /* SVE for the loop's MOVPRFX. A core with I8MM and no SVE has neon-i8mm's
  * loop, where it measures the faster; SVE is named first, so that such a
  * core is told the SVE it lacks */
@@ -1922,7 +2346,13 @@ const pk_kernels pk_kernels_neon = {
     .needs = needs,
     .quantize = k_quantize,
     .gemm_q8 = k_gemm_q8,
+#ifdef PK_NEON_SME
+    .act_pack = k_act_pack,
+    .gemm_q8_packed = k_gemm_q8_packed,
+    .gemm_f32 = k_gemm_f32_sme,
+#else
     .gemm_f32 = k_gemm_f32,
+#endif
     .layernorm = k_layernorm,
     .softmax = k_softmax,
     .silu = k_silu,

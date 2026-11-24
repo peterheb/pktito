@@ -528,7 +528,7 @@ fn encoder(
     // the catalog model's file, whole or slim, in the app's models or any
     // other folder (download --to): its encoder is the one beside it
     let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
-    let e = model::CATALOG.iter().find(|e| {
+    let e = every().find(|e| {
         model::same_file(&model::file_in(&dir, e), path)
             || model::same_file(&model::slim_in(&dir, e), path)
     });
@@ -654,7 +654,7 @@ fn model_path(arg: Option<&str>) -> Result<PathBuf, String> {
         return model::usable(&data, &s)
             .or_else(|| {
                 // the app's model as its Neural Engine edition, where only that is here
-                let e = model::entry(s.model.as_deref()?)?;
+                let e = model::in_use(&dir, s.model.as_deref()?)?;
                 neural(&dir, e).then(|| model::slim_in(&dir, e))
             })
             .ok_or_else(|| {
@@ -685,14 +685,22 @@ fn neural(dir: &Path, e: &model::Entry) -> bool {
 }
 
 /// A catalog model by its name, its label ("english", "multilingual") or its
-/// name's last part ("v2")
+/// name's last part ("v2", "ultra"); or a retired one, which the window no
+/// longer offers, by its name or its name's last part ("v3")
 fn entry(m: &str) -> Result<&'static model::Entry, String> {
+    let is = |e: &model::Entry| e.name == m || e.name.rsplit('-').next() == Some(m);
     model::CATALOG
         .iter()
-        .find(|e| {
-            e.name == m || e.label.eq_ignore_ascii_case(m) || e.name.rsplit('-').next() == Some(m)
-        })
+        .find(|e| is(e) || e.label.eq_ignore_ascii_case(m))
+        .or_else(|| model::RETIRED.iter().map(|r| &r.entry).find(|e| is(e)))
         .ok_or_else(|| format!("no model {m} (pktito-cli models shows the list)"))
+}
+
+/// The catalog's models, then the retired ones
+fn every() -> impl Iterator<Item = &'static model::Entry> {
+    model::CATALOG
+        .iter()
+        .chain(model::RETIRED.iter().map(|r| &r.entry))
 }
 
 /// The catalog, each model's size and whether it is here, and the one in use
@@ -701,7 +709,7 @@ fn models() -> Result<i32, String> {
     let s = model::load_settings(&data);
     let using = model::usable(&data, &s);
     let dir = data.join("models");
-    for e in model::CATALOG {
+    for e in every() {
         let (whole, ne) = (model::have(&dir, e), neural(&dir, e));
         let editions = match (whole, ne) {
             (true, true) => " (Neural Engine and CPU)",

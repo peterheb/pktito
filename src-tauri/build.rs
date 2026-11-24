@@ -47,24 +47,35 @@ const CORE: &[&str] = &[
     // word
     "diar.c",
     "speakers.c",
+    // a recording's short speakers held out of the diarizer's numbers
+    // (pk_diar_run_held)
+    "hold.c",
 ];
 
-/// The instructions a backend's assembly names for itself, which its flags
-/// say nothing of, as pktito's Makefile probes its compiler for them
-/// (PROBE_<id>): neon-sve's SVE and I8MM, neon-i8mm's I8MM.
-fn probe(name: &str) -> Option<&'static str> {
+/// A function in the instructions a backend's assembly names for itself,
+/// which its flags say nothing of, as pktito's Makefile probes its compiler
+/// for them (PROBE_<id>): neon-sve's SVE and I8MM, neon-i8mm's I8MM, and
+/// neon-sme's SMOPA in a function that makes ZA its own in streaming mode,
+/// which a compiler older than SME's keywords cannot take.
+fn probe(name: &str) -> Option<String> {
+    let asm = |a: &str| format!("void pk_probe(void) {{ __asm__(\"{a}\"); }}\n");
     match name {
-        "neon-sve" => Some(
+        "neon-sve" => Some(asm(
             r".arch_extension sve\n.arch_extension i8mm\nmovprfx z0, z1\nsmmla z0.s, z1.b, z2.b",
+        )),
+        "neon-i8mm" => Some(asm(r".arch_extension i8mm\nsmmla v0.4s, v1.16b, v2.16b")),
+        "neon-sme" => Some(
+            r#"__arm_new("za") __arm_locally_streaming void pk_probe(void) { __asm__("smopa za0.s, p0/m, p0/m, z0.b, z1.b"); }
+"#
+            .to_string(),
         ),
-        "neon-i8mm" => Some(r".arch_extension i8mm\nsmmla v0.4s, v1.16b, v2.16b"),
         _ => None,
     }
 }
 
-/// Whether this compiler's assembler takes a backend's probe, under the
-/// backend's flags; a backend it doesn't is left out.
-fn assembles(os: &str, root: &Path, name: &str, flags: &[&str], asm: &str) -> bool {
+/// Whether this compiler takes a backend's probe, under the backend's
+/// flags; a backend it doesn't is left out.
+fn assembles(os: &str, root: &Path, name: &str, flags: &[&str], src: &str) -> bool {
     let dir = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join(format!("probe-{name}"));
     let _ = std::fs::create_dir_all(&dir);
     let file = dir.join("probe.c");
@@ -72,11 +83,7 @@ fn assembles(os: &str, root: &Path, name: &str, flags: &[&str], asm: &str) -> bo
     for f in flags {
         b.flag(f);
     }
-    std::fs::write(
-        &file,
-        format!("void pk_probe(void) {{ __asm__(\"{asm}\"); }}\n"),
-    )
-    .is_ok()
+    std::fs::write(&file, src).is_ok()
         && b.out_dir(&dir)
             .file(&file)
             .cargo_warnings(false)
@@ -503,15 +510,21 @@ fn main() {
             ("neon-dp", vec!["-march=armv8.2-a+dotprod"]),
             ("neon", vec!["-march=armv8-a"]),
         ],
+        // neon-sme first on the Mac, as pktito's Makefile builds it there
+        // alone: neon-dp with SME2's SMOPA and FMOPA for its int8 and float
+        // products, run where the system says SME2 with a 64-byte streaming
+        // vector (core/os.c). The M5 Ultra's test.wav went from 0.183 to
+        // 0.173 s, the base M4's from 0.58 to 0.376 s, and the M4 Pro's ten
+        // minutes of the diarizer from 2.278 to 1.716 s (pktito's
+        // backend/neon-dp/CLIMB.md, 2026-11-24). Not on iOS yet: the
+        // iPhone 16e is not timed with it.
+        "aarch64" if os == "macos" => vec![
+            ("neon-sme", vec!["-mcpu=apple-m1+sme2"]),
+            ("neon-dp", vec!["-mcpu=apple-m1"]),
+            ("neon", vec!["-march=armv8-a"]),
+        ],
         "aarch64" => vec![
-            (
-                "neon-dp",
-                if os == "macos" {
-                    vec!["-mcpu=apple-m1"]
-                } else {
-                    vec!["-march=armv8.2-a+dotprod"]
-                },
-            ),
+            ("neon-dp", vec!["-march=armv8.2-a+dotprod"]),
             ("neon", vec!["-march=armv8-a"]),
         ],
         "x86_64" => vec![
@@ -545,7 +558,7 @@ fn main() {
         if flags
             .iter()
             .all(|f| b.is_flag_supported(f).unwrap_or(false))
-            && probe(name).is_none_or(|asm| assembles(&os, &root, name, flags, asm))
+            && probe(name).is_none_or(|src| assembles(&os, &root, name, flags, &src))
         {
             for f in flags {
                 b.flag(f);

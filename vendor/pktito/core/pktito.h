@@ -657,11 +657,25 @@ long pk_sentences(const pk_model *m, const pk_tok *t, size_t n, const int32_t *s
  * the same memory. */
 typedef struct pk_diar pk_diar;
 
-/* A diarizer on `threads` threads (0: one a core), which pk_diar_threads
- * says. NULL if m is a recognizer's, or memory or a thread cannot be had. */
+/* A diarizer on `threads` threads (0: one a core). NULL if m is a
+ * recognizer's, or memory or a thread cannot be had. With 0, on a chip
+ * whose cores are of more kinds than one, the four whole chunks after its
+ * first, of one recording or several, are heard on every core and on
+ * every kind's but the slowest's by turns, and the diarizer keeps the
+ * fewer where they were the faster in both their turns, the second by a
+ * sixteenth; a lone fast core is not tried, and the fewer are left early
+ * where they are behind (core/diar.c, layers). pk_diar_threads says how
+ * many it runs on, and pk_diar_settled whether that is its choice made: 1
+ * if it was given its threads, had no turns to run or has run them, and 0
+ * before, when the count is every core's and not one to keep. A settled
+ * count given as `threads` to the diarizers after it on the same machine
+ * saves them the turns, which a program that makes a diarizer a recording
+ * runs every time: three minutes took an M5 Ultra 0.487 s with them and
+ * 0.402 s given its twelve (backend/neon-dp/CLIMB.md, 2026-11-24). */
 pk_diar *pk_diar_new(const pk_model *m, int threads);
 void     pk_diar_free(pk_diar *d);
 int      pk_diar_threads(const pk_diar *d);
+int      pk_diar_settled(const pk_diar *d);
 
 /* Rows [row, row + n) of a recording's probabilities, p[n][S], S =
  * pk_model_speakers: p[i S + s] is speaker s's in row row + i. The rows
@@ -681,6 +695,24 @@ typedef int (*pk_diar_fn)(void *arg, int64_t row, size_t n, const float *p);
 int  pk_diar_feed(pk_diar *d, const float *x, size_t n, pk_diar_fn fn, void *arg);
 int  pk_diar_finish(pk_diar *d, pk_diar_fn fn, void *arg);
 void pk_diar_reset(pk_diar *d);
+
+/* Going back. Between two calls of pk_diar_feed a diarizer's state is the
+ * chunks it has handed over and what it remembers of them; pk_diar_save
+ * writes that to `state`, room for pk_diar_state_size bytes (about 0.6 MB
+ * for Nemotron 3 Diarization once its cache is full), and returns the bytes
+ * written. pk_diar_load takes a diarizer of the same model back to it, and
+ * returns the sample the next pk_diar_feed must start from, which is before
+ * the saved state's last chunk ended (the next chunk's first frame reaches
+ * back 16 ms, and further in a model whose chunks have context before
+ * them). Fed the same samples from there, it hands over the same rows as
+ * the first time, from the row after the last it had handed over; fed
+ * others, it hears a recording that goes on differently. The samples a
+ * state had been fed past its last chunk are not in it. `state` is the
+ * caller's memory and holds no pointers: it may be copied, and loaded any
+ * number of times. */
+size_t  pk_diar_state_size(const pk_diar *d);
+size_t  pk_diar_save(const pk_diar *d, void *state);
+int64_t pk_diar_load(pk_diar *d, const void *state);
 
 /* The same for a whole recording at once. */
 int pk_diar_run(pk_diar *d, const float *x, size_t n, pk_diar_fn fn, void *arg);
@@ -710,5 +742,43 @@ typedef struct {
  * no shortest stretch), ordered by start, then speaker. out has room for S
  * (rows + 1) / 2; returns how many. */
 size_t pk_speaker_segments(const pk_model *d, const float *p, size_t rows, pk_spk_seg *out);
+
+/* A whole recording's rows with its short speakers held out of the
+ * diarizer's numbers (core/hold.c; docs/SHORT_SPEAKERS.md). Nemotron 3
+ * Diarization gives a number to every voice it hears and has eight; a
+ * voice with under a minute of speech that has gone quiet is cut from what
+ * the diarizer hears, once seven numbers are in use, and the diarizer goes
+ * back (pk_diar_load) and hears the rest without it. At the end the voices
+ * held are heard after the recording and take what numbers are left. Last,
+ * two numbers that are one voice are joined: the diarizer, the recording
+ * forgotten, hears clips of each speaker with a minute alone, and joins
+ * two it calls one speaker five times on different clips.
+ *
+ * p[rows][S] is then the recording's rows, a held voice's probability in
+ * the column it took. `held` lists the stretches that were cut, each with
+ * its column, or -1 for a voice that took none: p is 0 for it there, and
+ * its words are no numbered speaker's. joined[s] is the speaker that s was
+ * found to be, an earlier number, whose column has s's rows (s's are then
+ * 0), or s. `again` is the seconds the diarizer heard besides the
+ * recording's own.
+ *
+ * This is processing on top of the model: pk_diar_run's rows are NeMo's,
+ * and these leave them on purpose, as measured in docs/SHORT_SPEAKERS.md.
+ * A recording that never has seven numbers in use, and no two of them
+ * joined, gets pk_diar_run's rows.
+ * x is read again where the diarizer goes back, so its read must give any
+ * sample asked for. The memory is the rows twice over and a state for each
+ * 27.2 s (0.6 MB each). d is the diarizer of model m, and is left reset.
+ * Returns 0, or -1 for want of memory or a read that failed. */
+typedef struct {
+    float      *p;
+    size_t      rows;
+    pk_spk_seg *held;
+    size_t      n_held;
+    int32_t    *joined;         /* S of them */
+    double      again;
+} pk_held;
+int  pk_diar_run_held(pk_diar *d, const pk_model *m, const pk_audio *x, pk_held *out);
+void pk_held_free(pk_held *h);
 
 #endif /* PKTITO_H */

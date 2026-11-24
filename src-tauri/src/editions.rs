@@ -1032,6 +1032,9 @@ mod tests {
                 match (catalog.iter().find(|e| e.name == name), id.as_str()) {
                     (None, "-") => {}
                     (Some(_), "-") => panic!("{name}: offered, where nothing runs it unasked"),
+                    // a retired model's column, which its device's rows
+                    // still hold, as models.json does
+                    (None, _) if model::retired(name).is_some() => {}
                     (None, _) => panic!("{name}: in the table, not the catalog"),
                     (Some(e), id) => assert_eq!(choose(e, &d, &r).id, id, "{name} on {what}"),
                 }

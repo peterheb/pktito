@@ -37,6 +37,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #ifdef __APPLE__
+#include <pthread.h>
 #include <sys/sysctl.h>
 #endif
 #endif
@@ -280,6 +281,13 @@ static int allowed_cores(long *cpu, int max) {
     return n;
 }
 
+/* A core's speed as the system gives it: cpu_capacity, else the cpufreq
+ * maximum. -1 where it does not say. */
+static long core_speed(long cpu) {
+    const long s = sysfs_long(cpu, "cpu_capacity");
+    return s >= 0 ? s : sysfs_long(cpu, "cpufreq/cpuinfo_max_freq");
+}
+
 /* Of allowed_cores's, the fastest kind's (pk_os_fast_cores says which):
  * their CPUs into fast, and how many, of the *cores in all. 0 where a core
  * does not say its speed. */
@@ -287,9 +295,7 @@ static int fast_cpus(cpu_set_t *fast, int *cores) {
     long cpu[1024], speed[1024], top = 0;
     int n = *cores = allowed_cores(cpu, 1024);
     for (int i = 0; i < n; i++) {
-        long s = sysfs_long(cpu[i], "cpu_capacity");
-        if (s < 0)
-            s = sysfs_long(cpu[i], "cpufreq/cpuinfo_max_freq");
+        const long s = core_speed(cpu[i]);
         if (s < 0)
             return 0;
         speed[i] = s;
@@ -345,6 +351,45 @@ int pk_os_cores(void) {
     return n < 1 ? 1 : (int)n;
 }
 
+#ifdef __APPLE__
+static unsigned char g_cluster[256]; /* a CPU's cluster, by its number */
+
+static void clusters_read(void) {
+    int levels = 1, cpu = 0, cluster = 0;
+    size_t len = sizeof levels;
+    if (sysctlbyname("hw.nperflevels", &levels, &len, NULL, 0) != 0)
+        return;
+    for (int l = levels - 1; l >= 0; l--) {
+        char name[48];
+        int count = 0, per = 0;
+        snprintf(name, sizeof name, "hw.perflevel%d.logicalcpu", l);
+        len = sizeof count;
+        if (sysctlbyname(name, &count, &len, NULL, 0) != 0 || count < 1)
+            continue;
+        snprintf(name, sizeof name, "hw.perflevel%d.cpusperl2", l);
+        len = sizeof per;
+        if (sysctlbyname(name, &per, &len, NULL, 0) != 0 || per < 1)
+            per = count;
+        for (int i = 0; i < count && cpu < (int)sizeof g_cluster; i++)
+            g_cluster[cpu++] = (unsigned char)(cluster + i / per);
+        cluster += (count + per - 1) / per;
+    }
+}
+#endif
+
+int pk_os_cluster(void) {
+#ifdef __APPLE__
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    size_t cpu = 0;
+    pthread_once(&once, clusters_read);
+    if (pthread_cpu_number_np(&cpu) != 0 || cpu >= sizeof g_cluster)
+        return 0;
+    return g_cluster[cpu];
+#else
+    return 0;
+#endif
+}
+
 int pk_os_fast_cores(void) {
 #ifdef __APPLE__
     int perf = 0;
@@ -357,6 +402,40 @@ int pk_os_fast_cores(void) {
     int cores, n = fast_cpus(&fast, &cores);
     if (n > 0)
         return n;
+#endif
+    return pk_os_cores();
+}
+
+int pk_os_cores_but_slowest(void) {
+#ifdef __APPLE__
+    int levels = 0, n = 0;
+    size_t len = sizeof levels;
+    if (sysctlbyname("hw.nperflevels", &levels, &len, NULL, 0) != 0)
+        levels = 0;
+    for (int l = 0; l < levels - 1; l++) {       /* the last level is the slowest kind */
+        char name[48];
+        int count = 0;
+        snprintf(name, sizeof name, "hw.perflevel%d.physicalcpu", l);
+        len = sizeof count;
+        if (sysctlbyname(name, &count, &len, NULL, 0) != 0 || count < 1)
+            return pk_os_cores();
+        n += count;
+    }
+    if (n > 0)
+        return n;
+#endif
+#ifdef __linux__
+    long cpu[1024], speed[1024], low = 0;
+    int n = allowed_cores(cpu, 1024), k = 0;
+    for (int i = 0; i < n; i++) {
+        if ((speed[i] = core_speed(cpu[i])) < 0)
+            return pk_os_cores();
+        low = i == 0 || speed[i] < low ? speed[i] : low;
+    }
+    for (int i = 0; i < n; i++)
+        k += speed[i] * 10 > low * 11;
+    if (k > 0)
+        return k;
 #endif
     return pk_os_cores();
 }
@@ -536,15 +615,16 @@ FILE *pk_os_temp(void) {
  * processor record a core, counted where the process may run (`start
  * /affinity`), in processor group 0, which holds every machine with up to
  * 64 logical processors. */
-/* the cores the process may run on, every one or only those of the
- * highest EfficiencyClass (0 on a chip of one kind) */
-static int cores(int fastest, DWORD_PTR *mask, int max) {
+/* the cores the process may run on: every one (which 0), those of the
+ * highest EfficiencyClass (1), or of every class but the lowest (2). A
+ * chip of one kind has one class, and its every core is all three. */
+static int cores(int which, DWORD_PTR *mask, int max) {
     DWORD_PTR pmask = ~(DWORD_PTR)0, smask;
     GetProcessAffinityMask(GetCurrentProcess(), &pmask, &smask);
     DWORD len = 0;
     GetLogicalProcessorInformationEx(RelationProcessorCore, NULL, &len);
     char *buf = len ? malloc(len) : NULL;
-    int n = 0, top = -1;
+    int n = 0, top = -1, low = 256;
     for (int pass = 0; pass < 2; pass++) {
         if (!buf || !GetLogicalProcessorInformationEx(RelationProcessorCore,
                           (SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX *)(void *)buf, &len))
@@ -555,9 +635,11 @@ static int cores(int fastest, DWORD_PTR *mask, int max) {
             const DWORD_PTR m = (DWORD_PTR)r->Processor.GroupMask[0].Mask & pmask;
             if (!m || (mask && r->Processor.GroupMask[0].Group != 0))
                 continue;
-            if (pass == 0)
-                top = r->Processor.EfficiencyClass > top ? r->Processor.EfficiencyClass : top;
-            else if (!fastest || r->Processor.EfficiencyClass == top) {
+            const int kind = r->Processor.EfficiencyClass;
+            if (pass == 0) {
+                top = kind > top ? kind : top;
+                low = kind < low ? kind : low;
+            } else if (which == 0 || top == low || (which == 1 ? kind == top : kind > low)) {
                 if (mask && n < max)
                     mask[n] = m;
                 n++;
@@ -570,6 +652,7 @@ static int cores(int fastest, DWORD_PTR *mask, int max) {
 
 int pk_os_cores(void) { return cores(0, NULL, 0); }
 int pk_os_fast_cores(void) { return cores(1, NULL, 0); }
+int pk_os_cores_but_slowest(void) { return cores(2, NULL, 0); }
 
 typedef struct {
     int (*fn)(void *, int, int);
@@ -731,6 +814,7 @@ FILE *pk_os_temp(void) { return tmpfile(); }
 
 int pk_os_cores(void) { return 1; }
 int pk_os_fast_cores(void) { return 1; }
+int pk_os_cores_but_slowest(void) { return 1; }
 int pk_os_on_fast_cores(int (*fn)(void *, int, int), void *arg) { return fn(arg, 0, 1); }
 
 double pk_os_now(void) {
@@ -884,14 +968,22 @@ static int cpu_has(const char *f) {
  * for apple-a12, and iPadOS 26 still runs on A12 iPads. The system names
  * each feature it has in hw.optional.arm (1 on the M4 Pro); one that does
  * not name it gets neon. I8MM (1 on the M4) puts neon-i8mm to its probe,
- * which keeps the M4 on neon-dp (backend/neon-dp/CLIMB.md, 2026-11-07). */
+ * which keeps the M4 on neon-dp (backend/neon-dp/CLIMB.md, 2026-11-07).
+ * "sme2" is SME2 with a streaming vector of 64 bytes, the length
+ * backend/neon's SMOPA product is written for (the M4's, and the most the
+ * system says a thread may have). */
 static int cpu_has(const char *f) {
     const char *name = !strcmp(f, "asimddp") ? "hw.optional.arm.FEAT_DotProd"
                        : !strcmp(f, "i8mm")  ? "hw.optional.arm.FEAT_I8MM"
+                       : !strcmp(f, "sme2")  ? "hw.optional.arm.FEAT_SME2"
                                              : NULL;
-    int has = 0;
-    size_t len = sizeof has;
-    return name && sysctlbyname(name, &has, &len, NULL, 0) == 0 && has;
+    int has = 0, svl = 0;
+    size_t len = sizeof has, svl_len = sizeof svl;
+    if (!name || sysctlbyname(name, &has, &len, NULL, 0) != 0 || !has)
+        return 0;
+    if (!strcmp(f, "sme2"))
+        return sysctlbyname("hw.optional.arm.sme_max_svl_b", &svl, &svl_len, NULL, 0) == 0 && svl == 64;
+    return 1;
 }
 
 #else /* elsewhere no feature can be asked for, and ref and neon need none */
