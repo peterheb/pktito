@@ -187,9 +187,10 @@ class SpeakersView(
     }
 }
 
-/** Speaker n's color on the page: the tokens' speaker1 to speaker8. */
+/** Speaker n's color on the page: the tokens' speaker1 to speaker8; "other"'s gray. */
 fun Palette.speaker(n: Int): Color =
     when (Speakers.slotOf(n)) {
+        0 -> inkMuted
         1 -> speaker1
         2 -> speaker2
         3 -> speaker3
@@ -200,9 +201,12 @@ fun Palette.speaker(n: Int): Color =
         else -> speaker8
     }
 
-/** Speaker n's color on the strip's term: the tokens' speakerBar1 to speakerBar8. */
+/**
+ * Speaker n's color on the strip's term: the tokens' speakerBar1 to speakerBar8; "other"'s gray.
+ */
 fun Palette.speakerBar(n: Int): Color =
     when (Speakers.slotOf(n)) {
+        0 -> termDim
         1 -> speakerBar1
         2 -> speakerBar2
         3 -> speakerBar3
@@ -612,15 +616,18 @@ private fun Who(turn: Speakers.Turn, spk: SpeakersView, close: () -> Unit) {
         spk.move(turn, n, false)
     }
     MenuLine()
-    Item(stringResource(R.string.speakers_rename, spk.nameOf(turn.speaker)), null) {
-        close()
-        spk.rename(turn.speaker)
-    }
-    // where they speak, turn by turn, to hear who they are: a phone has no
-    // names over the transcript to find them by (Chips)
-    Item(stringResource(R.string.speakers_find, spk.nameOf(turn.speaker)), null) {
-        close()
-        spk.find(turn.speaker)
+    // "other" has no name to give and is no one to find
+    if (turn.speaker > 0) {
+        Item(stringResource(R.string.speakers_rename, spk.nameOf(turn.speaker)), null) {
+            close()
+            spk.rename(turn.speaker)
+        }
+        // where they speak, turn by turn, to hear who they are: a phone has no
+        // names over the transcript to find them by (Chips)
+        Item(stringResource(R.string.speakers_find, spk.nameOf(turn.speaker)), null) {
+            close()
+            spk.find(turn.speaker)
+        }
     }
     val fresh = Speakers.fresh(spk.present)
     Item(stringResource(R.string.speakers_new), null, enabled = fresh != null) {
@@ -803,7 +810,7 @@ fun SpeakerBar(
                 val w = e - x
                 val inset = if (w > 3) 1 else 0
                 drawRect(
-                    p.speakerBar(n),
+                    p.speakerBar(n - 1),
                     Offset((x + inset) * dp, 6f * dp),
                     Size((w - 2 * inset) * dp, 4f * dp),
                 )

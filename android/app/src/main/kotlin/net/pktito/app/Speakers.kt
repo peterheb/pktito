@@ -175,17 +175,23 @@ object Speakers {
         }
     }
 
-    /** The speakers of segs, in the order they first speak. */
+    /**
+     * The speakers of segs, in the order they first speak: not "other" (0), a voice the held run
+     * kept from a number (libpktito pk_held_others), who is no one to find, rename or give
+     * sentences to (PKT-49).
+     */
     fun present(segs: List<Seg>): List<Int> {
         val seen = ArrayList<Int>()
-        for (s in segs) s.speaker?.let { if (it !in seen) seen.add(it) }
+        for (s in segs) s.speaker?.let { if (it > 0 && it !in seen) seen.add(it) }
         return seen
     }
 
-    /** Speaker n's name: the one given, else Speaker n. */
+    /** Speaker n's name: the one given, else Speaker n; "other"'s, Another voice. */
     fun nameOf(res: Resources, names: List<String>, n: Int): String =
-        names.getOrNull(n - 1)?.trim()?.takeIf { it.isNotEmpty() }
-            ?: res.getString(R.string.speakers_default, n)
+        if (n == 0) res.getString(R.string.speakers_other)
+        else
+            names.getOrNull(n - 1)?.trim()?.takeIf { it.isNotEmpty() }
+                ?: res.getString(R.string.speakers_default, n)
 
     /** Whether segment i starts a turn. */
     fun turnStarts(segs: List<Seg>, i: Int): Boolean =
@@ -488,14 +494,15 @@ object Speakers {
     }
 
     /**
-     * Each of px pixels' speaker, per seconds a pixel: whoever talks most of it; 0 none. With
-     * everyTurn, a part that wins no pixel takes the one at its middle, so that a word given to
-     * another speaker shows on the bar, to be found and put right (app.js, pixels).
+     * Each of px pixels' speaker, per seconds a pixel: whoever talks most of it, as their color's
+     * slot plus one ("other"'s slot is 0); 0 none. With everyTurn, a part that wins no pixel takes
+     * the one at its middle, so that a word given to another speaker shows on the bar, to be found
+     * and put right (app.js, pixels).
      */
     fun pixels(parts: List<Part>, px: Int, per: Double, everyTurn: Boolean = false): IntArray {
-        val time = Array(MOST + 1) { DoubleArray(px) }
+        val time = Array(MOST + 2) { DoubleArray(px) }
         for (p in parts) {
-            val n = slotOf(p.speaker)
+            val n = slotOf(p.speaker) + 1
             val x0 = maxOf(0, (p.a / per).toInt())
             val x1 = minOf(px - 1, (p.b / per).toInt())
             for (x in x0..x1) {
@@ -506,14 +513,14 @@ object Speakers {
         val who = IntArray(px)
         for (x in 0 until px) {
             var top = 0.0
-            for (n in 1..MOST) if (time[n][x] > top) {
+            for (n in 1..MOST + 1) if (time[n][x] > top) {
                 top = time[n][x]
                 who[x] = n
             }
         }
         if (everyTurn)
             for (p in parts) {
-                val n = slotOf(p.speaker)
+                val n = slotOf(p.speaker) + 1
                 val x0 = maxOf(0, (p.a / per).toInt())
                 val x1 = minOf(px - 1, (p.b / per).toInt())
                 if ((x0..x1).none { who[it] == n })
@@ -522,6 +529,6 @@ object Speakers {
         return who
     }
 
-    /** Speaker n's color, 1 to 8. */
-    fun slotOf(n: Int): Int = (n - 1).mod(MOST) + 1
+    /** Speaker n's color, 1 to 8; "other"'s, 0. */
+    fun slotOf(n: Int): Int = if (n > 0) (n - 1).mod(MOST) + 1 else 0
 }

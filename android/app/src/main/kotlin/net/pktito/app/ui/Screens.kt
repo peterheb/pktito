@@ -1871,7 +1871,8 @@ private fun Sentence(
     var who by remember { mutableStateOf(false) }
     val span = remember(s, word) { if (word < 0) null else wordSpan(s, word) }
     val on = marks?.firstOrNull { it.index == at }?.value
-    val name = turn?.let { spk.nameOf(it.speaker) }
+    // "other"'s turn opens with no name (PKT-49)
+    val name = turn?.takeIf { it.speaker > 0 }?.let { spk.nameOf(it.speaker) }
     // a touched or hovered name's box, the desktop's (app.css, .pk-speaker:hover)
     val links =
         TextLinkStyles(
