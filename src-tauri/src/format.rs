@@ -62,9 +62,21 @@ pub struct Transcript<'a> {
 }
 
 impl Transcript<'_> {
-    /// The speaker of a segment, where the file shows speakers.
+    /// The speaker of a segment, where the file shows speakers: none for a
+    /// held voice that took no number ("other", 0), which is no one's, as
+    /// pktito-c writes it (pk_held_others).
     fn speaker(&self, s: &Segment) -> Option<u32> {
-        self.names.and(s.speaker)
+        self.names.and(s.speaker).filter(|&n| n > 0)
+    }
+
+    /// Whether segment i starts a turn, where the file shows speakers: its
+    /// speaker another than the one before, "other" too.
+    fn turn(&self, i: usize) -> bool {
+        let segs = self.segments;
+        self.names.is_some()
+            && i > 0
+            && segs[i].speaker.is_some()
+            && segs[i].speaker != segs[i - 1].speaker
     }
 
     /// The transcript as its text and cues name its speakers: none for a
@@ -125,7 +137,8 @@ pub fn text_windows(
         "txt" => {
             let mut out = String::new();
             for (i, (s, name)) in segs.iter().zip(&turns).enumerate() {
-                if i > 0 && name.is_some() {
+                // a turn of "other" too, unnamed
+                if i > 0 && (name.is_some() || t.turn(i)) {
                     out.push('\n');
                 }
                 if times {

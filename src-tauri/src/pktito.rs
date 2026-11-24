@@ -177,6 +177,12 @@ extern "C" {
         -> c_int;
     fn pk_diar_finish(d: *mut RawDiar, f: RowsFn, arg: *mut c_void) -> c_int;
     fn pk_diar_reset(d: *mut RawDiar);
+    fn pk_hold_new(d: *mut RawDiar, m: *const RawModel, x: *const Audio) -> *mut RawHold;
+    fn pk_hold_to(h: *mut RawHold, want: i64, p: *mut *const f32, from: *mut i64) -> i64;
+    fn pk_hold_end(h: *mut RawHold, out: *mut RawHeld) -> c_int;
+    fn pk_hold_free(h: *mut RawHold);
+    fn pk_held_free(h: *mut RawHeld);
+    fn pk_held_others(h: *const RawHeld, w: *const Span, n: usize, out: *mut i32);
     fn pk_speakers(
         d: *const RawModel,
         p: *const f32,
@@ -197,6 +203,22 @@ extern "C" {
 #[repr(C)]
 pub struct RawDiar {
     _private: [u8; 0],
+}
+
+#[repr(C)]
+pub struct RawHold {
+    _private: [u8; 0],
+}
+
+/// A held run's result (pk_held)
+#[repr(C)]
+pub struct RawHeld {
+    p: *mut f32,
+    rows: usize,
+    held: *mut SpkSeg,
+    n_held: usize,
+    joined: *mut i32,
+    again: f64,
 }
 
 /// A diarizer's rows as it hands them over (pk_diar_fn): rows [row, row + n)
@@ -780,6 +802,174 @@ impl Diar {
 impl Drop for Diar {
     fn drop(&mut self) {
         unsafe { pk_diar_free(self.raw) };
+    }
+}
+
+/// The recording as the library reads it: an array's, or a Growing's as
+/// the decoder gets to it (pk_audio's read and wait).
+pub enum Source<'a> {
+    Floats(&'a [f32]),
+    Growing(&'a Growing),
+}
+
+impl Source<'_> {
+    fn audio(&self) -> Audio {
+        unsafe extern "C" fn read(arg: *mut c_void, at: i64, out: *mut f32, n: usize) -> c_int {
+            let g = unsafe { &*(arg as *const Growing) };
+            let out = unsafe { std::slice::from_raw_parts_mut(out, n) };
+            if g.read(at.max(0) as usize, out) {
+                0
+            } else {
+                -1
+            }
+        }
+        unsafe extern "C" fn wait(arg: *mut c_void, want: i64) -> i64 {
+            let g = unsafe { &*(arg as *const Growing) };
+            g.wait(want.max(0) as usize).map_or(-1, |n| n as i64)
+        }
+        match self {
+            Source::Floats(x) => unsafe { pk_audio_floats(x.as_ptr(), x.len()) },
+            Source::Growing(g) => Audio {
+                n: -1,
+                read: Some(read),
+                arg: *g as *const Growing as *mut c_void,
+                wait: Some(wait),
+            },
+        }
+    }
+}
+
+/// Short speakers held out of the diarizer's numbers as the recording is
+/// heard (pk_hold_new, libpktito docs/SHORT_SPEAKERS.md): rows asked for as
+/// they are needed, a voice under a minute that went quiet taken out of
+/// them later, and at the end the held voices placed and one voice's two
+/// numbers joined. The diarizer and the recording are its until it is
+/// dropped.
+pub struct Hold<'a> {
+    raw: *mut RawHold,
+    width: usize,
+    _d: std::marker::PhantomData<(&'a mut Diar, Source<'a>)>,
+}
+
+/// A held run's end (pk_held): the recording's rows, a held voice's in the
+/// column it took; the stretches held, each with that column or None for a
+/// voice that took none ("other"); each column's speaker after the join
+/// check; and the seconds heard besides the recording.
+pub struct Held {
+    pub rows: Vec<f32>,
+    pub held: Vec<(i64, i64, Option<i32>)>,
+    pub joined: Vec<i32>,
+    pub again: f64,
+}
+
+impl Held {
+    /// The words of a held voice that took no number, by their samples
+    /// (pk_held_others): their columns, pk_speakers', made -1, no one's.
+    pub fn others(&self, words: &[Span], column: &mut [i32]) {
+        let held: Vec<SpkSeg> = self
+            .held
+            .iter()
+            .map(|&(start, end, s)| SpkSeg {
+                start,
+                end,
+                speaker: s.unwrap_or(-1),
+            })
+            .collect();
+        let raw = RawHeld {
+            p: ptr::null_mut(),
+            rows: 0,
+            held: held.as_ptr() as *mut SpkSeg,
+            n_held: held.len(),
+            joined: ptr::null_mut(),
+            again: 0.0,
+        };
+        let n = words.len().min(column.len());
+        unsafe { pk_held_others(&raw, words.as_ptr(), n, column.as_mut_ptr()) };
+    }
+}
+
+impl<'a> Hold<'a> {
+    pub fn new(diar: &'a mut Diar, model: &Model, x: Source<'a>) -> Result<Hold<'a>, String> {
+        let audio = x.audio();
+        let raw = unsafe { pk_hold_new(diar.raw, model.raw(), &audio) };
+        if raw.is_null() {
+            return Err("not enough memory to tell the speakers apart".into());
+        }
+        Ok(Hold {
+            raw,
+            width: diar.width,
+            _d: std::marker::PhantomData,
+        })
+    }
+
+    /// The recording's rows heard to row `want` at least, or all of them:
+    /// the rows given so far and the first that may differ from the last
+    /// call's (pk_hold_to). A later voice held takes rows given back.
+    pub fn to(&mut self, want: usize) -> Result<(&[f32], usize), String> {
+        let mut p: *const f32 = ptr::null();
+        let mut from = 0i64;
+        let n = unsafe {
+            pk_hold_to(
+                self.raw,
+                want.min(i64::MAX as usize) as i64,
+                &mut p,
+                &mut from,
+            )
+        };
+        if n < 0 {
+            return Err(
+                "the speakers could not be told apart: the recording failed or memory ran out"
+                    .into(),
+            );
+        }
+        let rows = if n == 0 {
+            &[][..]
+        } else {
+            unsafe { std::slice::from_raw_parts(p, n as usize * self.width) }
+        };
+        Ok((rows, from as usize))
+    }
+
+    /// The rest heard, the held voices placed and joins made (pk_hold_end).
+    pub fn end(self) -> Result<Held, String> {
+        let mut out = RawHeld {
+            p: ptr::null_mut(),
+            rows: 0,
+            held: ptr::null_mut(),
+            n_held: 0,
+            joined: ptr::null_mut(),
+            again: 0.0,
+        };
+        if unsafe { pk_hold_end(self.raw, &mut out) } != 0 {
+            return Err(
+                "the speakers could not be told apart: the recording failed or memory ran out"
+                    .into(),
+            );
+        }
+        let slice = |p: *const f32, n: usize| match n {
+            0 => Vec::new(),
+            n => unsafe { std::slice::from_raw_parts(p, n) }.to_vec(),
+        };
+        let held = (0..out.n_held)
+            .map(|i| {
+                let g = unsafe { *out.held.add(i) };
+                (g.start, g.end, (g.speaker >= 0).then_some(g.speaker))
+            })
+            .collect();
+        let r = Held {
+            rows: slice(out.p, out.rows * self.width),
+            held,
+            joined: unsafe { std::slice::from_raw_parts(out.joined, self.width) }.to_vec(),
+            again: out.again,
+        };
+        unsafe { pk_held_free(&mut out) };
+        Ok(r)
+    }
+}
+
+impl Drop for Hold<'_> {
+    fn drop(&mut self) {
+        unsafe { pk_hold_free(self.raw) };
     }
 }
 

@@ -167,10 +167,6 @@ impl<'a> Speakers<'a> {
         self.off = Some(Box::new(off));
         self
     }
-
-    fn turned_off(&self) -> bool {
-        self.off.as_ref().is_some_and(|off| off())
-    }
 }
 
 /// Parakeet's encoder frame, 80 ms at 16 kHz, in samples: the words' times
@@ -345,28 +341,47 @@ fn find_in(
             end: at(w.end),
         })
         .collect();
-    diar.reset();
-    let mut rows = Vec::new();
+    // the held run (libpktito docs/SHORT_SPEAKERS.md), asked for its rows a
+    // hundredth of the recording at a time, a second at least, for the bar;
+    // a voice held later takes rows given back, and the bar is drawn again
+    let mut hold = pktito::Hold::new(diar, model, x.source())?;
+    let width = model.speakers();
+    let row = (model.frame_seconds() * model.rate() as f64)
+        .round()
+        .max(1.0) as usize;
     let mut bar = Growing::new(model);
-    let mut heard = 0;
+    let mut given = 0;
     loop {
-        // a hundredth of it, a second at least, as fewer samples than that
-        // do nothing but call
-        let piece = (x.length().max(heard) / 100).max(model.rate());
-        let p = x.piece(heard, heard + piece)?;
-        if p.is_empty() {
+        let piece = (x.length().max(given * row) / 100).max(model.rate()) / row;
+        let (rows, from) = hold.to(given + piece.max(1))?;
+        let n = rows.len() / width;
+        if from < given {
+            bar = Growing::new(model);
+        }
+        bar.grow(model, rows, &spans);
+        progress(
+            (n * row) as f64 / x.length().max(n * row).max(1) as f64,
+            &bar.so_far,
+        );
+        if n < given + piece.max(1) {
             break;
         }
-        diar.feed(&p, &mut rows)?;
-        heard += p.len();
-        bar.grow(model, &rows, &spans);
-        progress(heard as f64 / x.length().max(heard) as f64, &bar.so_far);
+        given = n;
     }
-    diar.finish(&mut rows)?;
-    let column = pktito::speakers(model, &rows, FRAME, &spans);
+    let held = hold.end()?;
+    // all of it heard, the bar's last before the end's (a held run's rows
+    // stop short of the samples' end by a part of a row)
+    progress(1.0, &bar.so_far);
+    let rows = held.rows.clone();
+    let mut column = pktito::speakers(model, &rows, FRAME, &spans);
+    held.others(&spans, &mut column);
     let mut number = vec![0u32; model.speakers()];
     let mut count = 0;
     let mut said = column.iter().map(|&c| {
+        // "other": a held voice that took no number
+        if c < 0 {
+            return 0;
+        }
         let n = &mut number[c as usize];
         if *n == 0 {
             count += 1;
@@ -417,6 +432,7 @@ fn find_in(
                 speaker: n,
             })
         })
+        .chain(others(&held, rate))
         .collect();
     Ok((out, stretches))
 }
@@ -521,7 +537,7 @@ fn run_with<X: Recording>(
     if stop() {
         return Ok((all, windows, false));
     }
-    let mut heard = speakers.map(Heard::new);
+    let mut heard = speakers.map(|s| Heard::new(s, x.source())).transpose()?;
     // speakers turned off partway (Speakers::off_when)
     let mut dropped = false;
     let mut open = Open::default();
@@ -553,11 +569,11 @@ fn run_with<X: Recording>(
         let held = open.words(model);
         // the recording's end, or where it stops: the sentence still open ends
         let end = c.last || stopping;
-        if heard.as_ref().is_some_and(|h| h.s.turned_off()) {
+        if heard.as_ref().is_some_and(|h| h.turned_off()) {
             heard = None;
             dropped = true;
         }
-        let spk = match heard.as_mut().map(|h| h.tokens(model, x, c)).transpose() {
+        let spk = match heard.as_mut().map(|h| h.tokens(model, c)).transpose() {
             Ok(s) => s,
             Err(why) => {
                 failed = Some(why);
@@ -595,10 +611,12 @@ fn run_with<X: Recording>(
     if let Some(why) = failed {
         return Err(why);
     }
-    // a growing recording heard to its end: the transcript as the decoded
-    // array's run makes it, from each chunk's last coming
-    if whole && (again || x.growing()) {
+    // a growing recording heard to its end, or one with speakers: the
+    // transcript as the decoded array's run makes it, from each chunk's
+    // last coming, and its speakers from the held run's rows as they ended
+    if whole && (again || x.growing() || heard.is_some()) {
         if let Some(h) = heard.as_mut() {
+            h.end()?;
             h.renumber();
         }
         let n = kept.len();
@@ -621,7 +639,7 @@ fn run_with<X: Recording>(
                 at_frame: k.at_frame,
             };
             let held = open.words(model);
-            let spk = heard.as_mut().map(|h| h.tokens(model, x, &c)).transpose()?;
+            let spk = heard.as_mut().map(|h| h.tokens(model, &c)).transpose()?;
             let s = sentences(
                 model,
                 c.toks,
@@ -651,7 +669,7 @@ fn run_with<X: Recording>(
             }
         }
         if let Some(h) = heard {
-            h.stretches(x)?;
+            h.stretches()?;
         }
         return Ok((all, windows, whole));
     }
@@ -670,95 +688,112 @@ fn run_with<X: Recording>(
         all.extend(rest);
     }
     if let (Some(h), true) = (heard, whole) {
-        h.stretches(x)?;
+        h.stretches()?;
     }
     Ok((all, windows, whole))
 }
 
-/// A recording as run_with reads it beside the transcription, for the
-/// diarizer: samples [from, to) of it, fewer where it ends first; a growing
-/// one's once the decoder has them.
+/// A recording as run_with and find read it beside the transcription, for
+/// the held run, which reads it as the library does (pk_audio): a growing
+/// one's samples once the decoder has them.
 trait Recording {
-    fn piece(&self, from: usize, to: usize) -> Result<std::borrow::Cow<'_, [f32]>, String>;
     /// Whether it is still being read as it is transcribed.
     fn growing(&self) -> bool;
     /// Its length in samples: a growing one's the container's word for it
     /// until the decoder ends (Growing::estimate).
     fn length(&self) -> usize;
+    /// As the library reads it, for the held run (pktito::Hold).
+    fn source(&self) -> pktito::Source<'_>;
 }
 
 impl Recording for &[f32] {
-    fn piece(&self, from: usize, to: usize) -> Result<std::borrow::Cow<'_, [f32]>, String> {
-        let to = to.min(self.len());
-        Ok(std::borrow::Cow::Borrowed(&self[from.min(to)..to]))
-    }
     fn growing(&self) -> bool {
         false
     }
     fn length(&self) -> usize {
         self.len()
     }
+    fn source(&self) -> pktito::Source<'_> {
+        pktito::Source::Floats(self)
+    }
 }
 
 impl Recording for &pktito::Growing {
-    fn piece(&self, from: usize, to: usize) -> Result<std::borrow::Cow<'_, [f32]>, String> {
-        self.slice(from, to)
-            .map(std::borrow::Cow::Owned)
-            .map_err(|_| "the recording could not be read to its end".to_string())
-    }
     fn growing(&self) -> bool {
         true
     }
     fn length(&self) -> usize {
         self.estimate()
     }
+    fn source(&self) -> pktito::Source<'_> {
+        pktito::Source::Growing(self)
+    }
 }
 
-/// Samples the diarizer is fed ahead of a chunk's last word: its rows trail
-/// what it is fed by up to about 30.4 s (a 27.2 s chunk is heard with the
-/// 3.2 s after it), so 31 s more covers the word in one feed.
-const LEAD: usize = 31 * 16000;
-
-/// What a run with speakers keeps (Speakers): the diarizer's rows so far,
-/// how much of the recording it has been fed, whether it has heard the end,
-/// and each diarizer column's speaker, numbered from 1 in the order its first
-/// word comes (0 until it says one), as pktito-c numbers them (cli.c's
-/// chunk_words); the library's columns are numbered by who speaks first.
-struct Heard<'s, 'a> {
-    s: &'s mut Speakers<'a>,
+/// What a run with speakers keeps (Speakers): the held run (pktito::Hold,
+/// libpktito docs/SHORT_SPEAKERS.md), its rows so far, whether it has given
+/// them all, and each diarizer column's speaker, numbered from 1 in the
+/// order its first word comes (0 until it says one), as pktito-c numbers
+/// them (cli.c's chunk_words); the library's columns are numbered by who
+/// speaks first. A voice under a minute that has gone quiet is taken out of
+/// the diarizer's numbers later in the run, and the rows from before its
+/// first word are heard again: the speakers named while it goes are the
+/// rows' as they stand, and the transcript is made again at the end from
+/// the rows as they ended (run_with), a held voice that took no number
+/// speaker 0, "other" (pk_held_others).
+struct Heard<'h> {
+    model: &'h Model,
+    hold: Option<pktito::Hold<'h>>,
+    held: Option<pktito::Held>,
+    stretches: &'h mut Vec<Stretch>,
+    heard: &'h mut bool,
+    off: Option<&'h (dyn Fn() -> bool + 'h)>,
     rows: Vec<f32>,
-    fed: usize,
     ended: bool,
     number: Vec<u32>,
     count: u32,
 }
 
-impl<'s, 'a> Heard<'s, 'a> {
-    fn new(s: &'s mut Speakers<'a>) -> Heard<'s, 'a> {
-        // a run that stopped part way left the last recording in it
-        s.diar.reset();
-        s.stretches.clear();
-        let width = s.model.speakers();
-        Heard {
-            s,
+impl<'h> Heard<'h> {
+    fn new<'a: 'h>(s: &'h mut Speakers<'a>, x: pktito::Source<'h>) -> Result<Heard<'h>, String> {
+        let Speakers {
+            model,
+            diar,
+            stretches,
+            heard,
+            off,
+        } = s;
+        let model: &'h Model = model;
+        stretches.clear();
+        let hold = pktito::Hold::new(diar, model, x)?;
+        Ok(Heard {
+            model,
+            hold: Some(hold),
+            held: None,
+            stretches,
+            heard,
+            off: off.as_deref(),
             rows: Vec::new(),
-            fed: 0,
             ended: false,
-            number: vec![0; width],
+            number: vec![0; model.speakers()],
             count: 0,
-        }
+        })
     }
 
-    /// The speaker of each of a chunk's tokens, its word's: the diarizer fed
-    /// ahead of the transcription until its rows cover the encoder frame the
-    /// chunk's last word ends in (libpktito, PKT-27: pk_diar_feed's rows are
-    /// pk_diar_run's, whatever the pieces), or until it has heard the whole
-    /// recording, then each word's by NeMo's rule (pk_speakers), its samples
-    /// those of its frames from the chunk's start, as pktito-c's are.
-    fn tokens<X: Recording>(&mut self, model: &Model, x: &X, c: &Done) -> Result<Vec<i32>, String> {
+    fn turned_off(&self) -> bool {
+        self.off.is_some_and(|off| off())
+    }
+
+    /// The speaker of each of a chunk's tokens, its word's: the held run's
+    /// rows asked for until they cover the encoder frame the chunk's last
+    /// word ends in, or are all there are (pk_hold_to), then each word's by
+    /// NeMo's rule (pk_speakers), its samples those of its frames from the
+    /// chunk's start, as pktito-c's are; once the run has ended, a held
+    /// voice that took no number "other", 0.
+    fn tokens(&mut self, model: &Model, c: &Done) -> Result<Vec<i32>, String> {
         let frame = (model.frame_seconds() * model.rate() as f64).round() as i64;
-        let row = (self.s.model.frame_seconds() * self.s.model.rate() as f64).round() as i64;
-        let width = self.s.model.speakers();
+        let row = (self.model.frame_seconds() * self.model.rate() as f64).round() as i64;
+        let width = self.model.speakers();
         let words = model.words(c.toks);
         let spans: Vec<Span> = words
             .iter()
@@ -771,28 +806,37 @@ impl<'s, 'a> Heard<'s, 'a> {
         let need = spans
             .last()
             .map_or(0, |w| ((w.end - 1).max(0) / frame + 1) * frame);
-        while !self.ended && (self.rows.len() / width) as i64 * row < need {
-            let to = (need.max(0) as usize + LEAD).max(self.fed + row as usize);
-            // what there is of [fed, to): fewer at the recording's end
-            let piece = x.piece(self.fed, to)?;
-            if !piece.is_empty() {
-                self.s.diar.feed(&piece, &mut self.rows)?;
-                self.fed += piece.len();
-            } else {
-                self.s.diar.finish(&mut self.rows)?;
-                self.ended = true;
+        let want = ((need + row - 1) / row).max(0) as usize;
+        if !self.ended && self.rows.len() / width < want {
+            if let Some(hold) = self.hold.as_mut() {
+                let (rows, from) = hold.to(want)?;
+                // the rows from `from` on as the run has them now: a voice
+                // held took some back and they were heard again
+                self.rows.truncate((from * width).min(self.rows.len()));
+                self.rows.extend_from_slice(&rows[self.rows.len()..]);
+                self.ended = rows.len() / width < want;
             }
         }
-        let column = pktito::speakers(self.s.model, &self.rows, frame as u32, &spans);
+        let mut column = pktito::speakers(self.model, &self.rows, frame as u32, &spans);
+        if let Some(held) = &self.held {
+            held.others(&spans, &mut column);
+        }
         let mut out = vec![-1i32; c.toks.len()];
         for (w, &col) in words.iter().zip(&column) {
-            let n = &mut self.number[col as usize];
-            if *n == 0 {
-                self.count += 1;
-                *n = self.count;
-            }
+            let who = match col {
+                // "other": a held voice that took no number
+                c if c < 0 => 0,
+                c => {
+                    let n = &mut self.number[c as usize];
+                    if *n == 0 {
+                        self.count += 1;
+                        *n = self.count;
+                    }
+                    *n
+                }
+            };
             for k in w.tok..w.tok + w.ntok {
-                out[k as usize] = *n as i32;
+                out[k as usize] = who as i32;
             }
         }
         // every token is in a word (pk_words); one that were not would take
@@ -807,6 +851,19 @@ impl<'s, 'a> Heard<'s, 'a> {
         Ok(out)
     }
 
+    /// The run heard to its end (pk_hold_end): the rows as they ended, the
+    /// held voices placed and one voice's two numbers joined, for the
+    /// transcript made again from them.
+    fn end(&mut self) -> Result<(), String> {
+        if let Some(hold) = self.hold.take() {
+            let held = hold.end()?;
+            self.rows = held.rows.clone();
+            self.held = Some(held);
+            self.ended = true;
+        }
+        Ok(())
+    }
+
     /// Speakers numbered anew by their first words, for the transcript made
     /// again from the start (run_with): the rows stay, as the recording's.
     fn renumber(&mut self) {
@@ -815,17 +872,12 @@ impl<'s, 'a> Heard<'s, 'a> {
     }
 
     /// The recording heard through: each speaker's stretches of speech, from
-    /// every row, for those who said a word, numbered as their segments are.
-    fn stretches<X: Recording>(mut self, x: &X) -> Result<(), String> {
-        if !self.ended {
-            let rest = x.piece(self.fed, usize::MAX)?;
-            if !rest.is_empty() {
-                self.s.diar.feed(&rest, &mut self.rows)?;
-            }
-            self.s.diar.finish(&mut self.rows)?;
-        }
-        let rate = self.s.model.rate() as f64;
-        self.s.stretches = pktito::speaker_segments(self.s.model, &self.rows)
+    /// every row, for those who said a word, numbered as their segments are,
+    /// and a held voice's that took no number, "other", 0.
+    fn stretches(mut self) -> Result<(), String> {
+        self.end()?;
+        let rate = self.model.rate() as f64;
+        let mut out: Vec<Stretch> = pktito::speaker_segments(self.model, &self.rows)
             .into_iter()
             .filter_map(|g| {
                 let n = *self.number.get(g.speaker as usize)?;
@@ -836,9 +888,27 @@ impl<'s, 'a> Heard<'s, 'a> {
                 })
             })
             .collect();
-        self.s.heard = true;
+        if let Some(held) = &self.held {
+            out.extend(others(held, rate));
+        }
+        *self.stretches = out;
+        *self.heard = true;
         Ok(())
     }
+}
+
+/// A held run's voices that took no number, as stretches of "other", 0,
+/// in the order of the rest (start, then speaker).
+fn others(held: &pktito::Held, rate: f64) -> Vec<Stretch> {
+    held.held
+        .iter()
+        .filter(|(_, _, s)| s.is_none())
+        .map(|&(start, end, _)| Stretch {
+            start: start as f64 / rate,
+            end: end as f64 / rate,
+            speaker: 0,
+        })
+        .collect()
 }
 
 /// The tokens a chunk ended with after its last sentence: the sentence it
@@ -1223,14 +1293,22 @@ mod files {
             .unwrap()
         });
         assert_eq!(json(streamed), whole);
-        assert!(calls >= 100 && last == 1.0, "{calls} calls, last {last}");
+        // the held run gives its rows a 27.2 s step at a time
+        let steps = (secs / 27.2) as usize;
+        assert!(
+            calls >= (steps / 2).min(50) && last == 1.0,
+            "{calls} calls, last {last}"
+        );
     }
 
     /// `PKAPP_DIARIZER=nemotron-3-diarization.pkf PKAPP_SPEECH=talk.mp3
     /// cargo test find_as_it_goes_is_found -- --ignored`: the bar find shows
     /// as it goes is the end's: each stretch it gave as ended is one of the
     /// end's, its speaker numbered the same, and each going is the start of
-    /// one. A word every 0.4 s stands in for a transcript's.
+    /// one. A word every 0.4 s stands in for a transcript's. Of a recording
+    /// where no one is held or joined (talk.mp3): where the held run takes a
+    /// voice out later, the rows from before its first word are heard again
+    /// and the bar drawn again from them, and a join at the end renumbers.
     #[test]
     #[ignore]
     fn find_as_it_goes_is_found() {
