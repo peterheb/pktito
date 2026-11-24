@@ -147,6 +147,9 @@ pub struct Speakers<'a> {
     pub heard: bool,
     /// Whether the window's switch has turned speakers off partway (off_when)
     off: Option<Box<dyn Fn() -> bool + 'a>>,
+    /// What to say as a voice is held and the speakers are heard again
+    /// (on_recheck)
+    recheck: Option<Box<dyn Fn(f64, f64) + 'a>>,
 }
 
 impl<'a> Speakers<'a> {
@@ -157,7 +160,17 @@ impl<'a> Speakers<'a> {
             stretches: Vec::new(),
             heard: false,
             off: None,
+            recheck: None,
         }
+    }
+
+    /// Told (from, to), in seconds, as a voice is held and the diarizer hears
+    /// the recording again from `from` to where it had got, the
+    /// transcription waiting meanwhile (pktito::Hold::notify): for the
+    /// screen to say so ("Rechecking speakers").
+    pub fn on_recheck(mut self, f: impl Fn(f64, f64) + 'a) -> Speakers<'a> {
+        self.recheck = Some(Box::new(f));
+        self
     }
 
     /// Speakers the window's switch can turn off while the run goes on
@@ -762,10 +775,14 @@ impl<'h> Heard<'h> {
             stretches,
             heard,
             off,
+            recheck,
         } = s;
         let model: &'h Model = model;
         stretches.clear();
-        let hold = pktito::Hold::new(diar, model, x)?;
+        let mut hold = pktito::Hold::new(diar, model, x)?;
+        if let Some(f) = recheck.as_deref() {
+            hold.notify(f);
+        }
         Ok(Heard {
             model,
             hold: Some(hold),

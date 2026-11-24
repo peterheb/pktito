@@ -1598,6 +1598,13 @@ listen("job", (e) => {
   const j = e.payload;
   const f = files.find((x) => x.id === j.id);
   if (!f) return;
+  // a voice held and the speakers heard again (main.rs, JobEvent): the
+  // transcription waits, which the pace's place says, until it goes on
+  if (j.step === "rechecking") {
+    f.rechecking = true;
+    return update(f);
+  }
+  f.rechecking = false;
   f.step = j.step;
   // whether this run finds the speakers as it goes, as the event with the
   // outline says (main.rs, JobEvent)
@@ -2142,9 +2149,11 @@ function updateRunning(f) {
       ? t("status.reading")
       : f.step === "loading"
         ? t(preparing ? preparingKey() : "status.loading")
-        : going && f.done > 0 && f.pace > 0
-          ? realTime(f.pace, 1)
-          : "";
+        : going && f.rechecking
+          ? t("status.rechecking")
+          : going && f.done > 0 && f.pace > 0
+            ? realTime(f.pace, 1)
+            : "";
   $("prog").title = going && f.eta > 0 ? timeLeft(f.eta) : "";
   $("dur").textContent = f.duration == null ? "" : lengthOf(f);
   const wave = $("wave");

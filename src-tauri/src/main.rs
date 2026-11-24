@@ -1022,7 +1022,10 @@ async fn pick_files(app: AppHandle) -> Result<Vec<String>, Problem> {
 #[derive(Clone, Serialize, Default)]
 struct JobEvent {
     id: u32,
-    /// "reading", "loading", "transcribing", "done", "stopped" or "error"
+    /// "reading", "loading", "transcribing", "done", "stopped" or "error";
+    /// or "rechecking", which leaves the step as it was: the speakers heard
+    /// again as a voice is held, the transcription waiting until the next
+    /// "transcribing"
     step: &'static str,
     /// Of the audio, how much is transcribed: 0 to 1.
     done: f64,
@@ -1189,7 +1192,15 @@ fn job(app: &AppHandle, id: u32, path: &Path) {
                         heard_by = model.name();
                         Some(
                             transcribe::Speakers::new(model, diar)
-                                .off_when(|| state.quiet.load(Ordering::Relaxed) == id),
+                                .off_when(|| state.quiet.load(Ordering::Relaxed) == id)
+                                // the transcription waits while a voice is
+                                // held and the speakers heard again: said
+                                .on_recheck(|_, _| {
+                                    send(JobEvent {
+                                        step: "rechecking",
+                                        ..Default::default()
+                                    })
+                                }),
                         )
                     }
                     Err(why) => {

@@ -196,6 +196,7 @@
 
   "status.waiting": "Waiting",
   "status.reading": "Reading the audio",
+  "status.rechecking": "Rechecking speakers",
   "status.loading": "Loading the model",
   "model.preparing": "Getting the model ready for this computer",
   "model.preparing_mac": "Getting the model ready for this Mac",

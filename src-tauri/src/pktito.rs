@@ -181,6 +181,11 @@ extern "C" {
     fn pk_hold_to(h: *mut RawHold, want: i64, p: *mut *const f32, from: *mut i64) -> i64;
     fn pk_hold_end(h: *mut RawHold, out: *mut RawHeld) -> c_int;
     fn pk_hold_free(h: *mut RawHold);
+    fn pk_hold_notify(
+        h: *mut RawHold,
+        f: Option<unsafe extern "C" fn(*mut c_void, f64, f64)>,
+        arg: *mut c_void,
+    );
     fn pk_held_free(h: *mut RawHeld);
     fn pk_held_others(h: *const RawHeld, w: *const Span, n: usize, out: *mut i32);
     fn pk_speakers(
@@ -848,6 +853,8 @@ impl Source<'_> {
 pub struct Hold<'a> {
     raw: *mut RawHold,
     width: usize,
+    /// what pk_hold_notify calls, where it was given one (notify)
+    told: Option<Box<&'a (dyn Fn(f64, f64) + 'a)>>,
     _d: std::marker::PhantomData<(&'a mut Diar, Source<'a>)>,
 }
 
@@ -898,8 +905,23 @@ impl<'a> Hold<'a> {
         Ok(Hold {
             raw,
             width: diar.width,
+            told: None,
             _d: std::marker::PhantomData,
         })
+    }
+
+    /// told(from, to) as a voice is held and the rows from `from` seconds to
+    /// where the run had got, `to`, are heard again, before `to` returns
+    /// (pk_hold_notify): for the screen to say why it waits.
+    pub fn notify(&mut self, told: &'a (dyn Fn(f64, f64) + 'a)) {
+        unsafe extern "C" fn call(arg: *mut c_void, from: f64, to: f64) {
+            let f = unsafe { &*(arg as *const &dyn Fn(f64, f64)) };
+            f(from, to)
+        }
+        let b = Box::new(told);
+        let arg = &*b as *const &(dyn Fn(f64, f64) + 'a) as *mut c_void;
+        unsafe { pk_hold_notify(self.raw, Some(call), arg) };
+        self.told = Some(b);
     }
 
     /// The recording's rows heard to row `want` at least, or all of them:
