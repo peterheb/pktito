@@ -158,15 +158,20 @@ final class Speakers {
         return try { () throws -> T in try block(try Diarizer(file: file)) }()
     }
 
-    /// The speakers of segs, in the order they first speak.
+    /// The speakers of segs, in the order they first speak: not "other"
+    /// (0), a voice the held run kept from a number (libpktito
+    /// pk_held_others), who is no one to find, rename or give sentences to
+    /// (PKT-49).
     static func present(_ segs: [Segment]) -> [Int] {
         var seen: [Int] = []
-        for s in segs { if let n = s.speaker, !seen.contains(n) { seen.append(n) } }
+        for s in segs { if let n = s.speaker, n > 0, !seen.contains(n) { seen.append(n) } }
         return seen
     }
 
-    /// Speaker n's name: the one given, else Speaker n.
+    /// Speaker n's name: the one given, else Speaker n; "other"'s, Another
+    /// voice.
     static func nameOf(_ names: [String], _ n: Int) -> String {
+        if n == 0 { return L("speakers_other") }
         let given =
             n >= 1 && n <= names.count ? names[n - 1].trimmingCharacters(in: .whitespaces) : ""
         return given.isEmpty ? L("speakers_default", n) : given
@@ -473,13 +478,15 @@ final class Speakers {
     )
         -> [Int]
     {
-        var time = Array(repeating: Array(repeating: 0.0, count: px), count: most + 1)
+        // each point's speaker as their color's slot plus one ("other"'s
+        // slot is 0), 0 for none
+        var time = Array(repeating: Array(repeating: 0.0, count: px), count: most + 2)
         // the points a part is over, none where it is past the end
         func span(_ p: BarPart) -> StrideThrough<Int> {
             stride(from: max(0, Int(p.a / per)), through: min(px - 1, Int(p.b / per)), by: 1)
         }
         for p in parts {
-            let n = slotOf(p.speaker)
+            let n = slotOf(p.speaker) + 1
             for x in span(p) {
                 let t = min(p.b, Double(x + 1) * per) - max(p.a, Double(x) * per)
                 if t > 0 { time[n][x] += t }
@@ -488,14 +495,14 @@ final class Speakers {
         var who = Array(repeating: 0, count: px)
         for x in 0..<px {
             var top = 0.0
-            for n in 1...most where time[n][x] > top {
+            for n in 1...most + 1 where time[n][x] > top {
                 top = time[n][x]
                 who[x] = n
             }
         }
         if everyTurn {
             for p in parts {
-                let n = slotOf(p.speaker)
+                let n = slotOf(p.speaker) + 1
                 if !span(p).contains(where: { who[$0] == n }) {
                     who[min(max(Int((p.a + p.b) / 2 / per), 0), px - 1)] = n
                 }
@@ -504,6 +511,8 @@ final class Speakers {
         return who
     }
 
-    /// Speaker n's color, 1 to 8.
-    nonisolated static func slotOf(_ n: Int) -> Int { ((n - 1) % most + most) % most + 1 }
+    /// Speaker n's color, 1 to 8; "other"'s, 0.
+    nonisolated static func slotOf(_ n: Int) -> Int {
+        n > 0 ? ((n - 1) % most + most) % most + 1 : 0
+    }
 }

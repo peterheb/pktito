@@ -2680,6 +2680,18 @@
         }
       }
     },
+    "speakers_other": {
+      "extractionState": "manual",
+      "comment": "a voice held out of the speakers' numbers, with no name or color (speakers.other)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another voice"
+          }
+        }
+      }
+    },
     "speakers_ready": {
       "extractionState": "manual",
       "localizations": {

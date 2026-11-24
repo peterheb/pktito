@@ -243,7 +243,8 @@ pub fn partial(e: &DecodeError) -> bool {
 }
 
 /// A whole decode's samples into `into` in one push, the true length its
-/// estimate.
+/// estimate (the desktop's).
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn push_whole(into: &Growing, x: Result<Vec<f32>, DecodeError>) -> Result<(), DecodeError> {
     let x = x?;
     into.set_estimate(x.len());

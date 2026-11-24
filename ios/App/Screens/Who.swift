@@ -11,18 +11,20 @@ import UIKit
 // Undo.
 
 extension Pk {
-    /// Speaker n's color on the page: the tokens' speaker1 to speaker8.
+    /// Speaker n's color on the page: the tokens' speaker1 to speaker8;
+    /// "other"'s gray.
     static func speaker(_ n: Int) -> Color {
-        [speaker1, speaker2, speaker3, speaker4, speaker5, speaker6, speaker7, speaker8][
-            Speakers.slotOf(n) - 1]
+        [inkMuted, speaker1, speaker2, speaker3, speaker4, speaker5, speaker6, speaker7, speaker8][
+            Speakers.slotOf(n)]
     }
 
-    /// Speaker n's color on the strip's term: the tokens' speakerBar1 to speakerBar8.
+    /// Speaker n's color on the strip's term: the tokens' speakerBar1 to
+    /// speakerBar8; "other"'s gray.
     static func speakerBar(_ n: Int) -> Color {
         [
-            speakerBar1, speakerBar2, speakerBar3, speakerBar4, speakerBar5, speakerBar6,
+            termDim, speakerBar1, speakerBar2, speakerBar3, speakerBar4, speakerBar5, speakerBar6,
             speakerBar7, speakerBar8,
-        ][Speakers.slotOf(n) - 1]
+        ][Speakers.slotOf(n)]
     }
 }
 
@@ -471,8 +473,11 @@ struct WhoItems: View {
             }
         }
         Section {
-            Button(L("speakers_rename", name)) { s.renaming = turn.speaker }
-            Button(L("speakers_find", name)) { s.finder.findWho(turn.speaker) }
+            // "other" has no name to give and is no one to find
+            if turn.speaker > 0 {
+                Button(L("speakers_rename", name)) { s.renaming = turn.speaker }
+                Button(L("speakers_find", name)) { s.finder.findWho(turn.speaker) }
+            }
             Button(L("speakers_new")) {
                 if let fresh { s.moveSpeaker(turn, to: fresh, fresh: true) }
             }
@@ -534,7 +539,7 @@ struct SpeakerBar: View {
                             CGRect(
                                 x: CGFloat(x + inset), y: 6, width: CGFloat(w - 2 * inset),
                                 height: 4)),
-                        with: .color(Pk.speakerBar(n)))
+                        with: .color(Pk.speakerBar(n - 1)))
                 }
                 x = e
             }
