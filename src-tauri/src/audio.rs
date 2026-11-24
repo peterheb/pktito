@@ -1,8 +1,10 @@
 //! The audio as the window draws and plays it: the outline of its loudness
 //! for the waveform, and a 16-bit WAV of exactly the samples pktito heard,
-//! kept in the cache so that a transcript plays back in step with its
-//! timestamps whatever the original's format, and whether or not the
-//! webview can play it.
+//! so that a transcript plays back in step with its timestamps whatever the
+//! original's format, and whether or not the webview can play it. The
+//! desktop keeps each transcript's audio as LSC1 (audiocache.rs, main.rs's
+//! heard_dir) and makes the WAV when it is played: a run's, or an opened
+//! transcript's, let go at the next start.
 
 use std::collections::HashSet;
 use std::fs::{self, File};
@@ -128,13 +130,51 @@ pub fn save(dir: &Path, id: &str, x: &[f32], rate: u32) -> io::Result<PathBuf> {
     for chunk in x.chunks(1 << 15) {
         buf.clear();
         for &v in chunk {
-            buf.extend_from_slice(&((v.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes());
+            // a 16-bit sample over 32768, as every reader here takes it
+            // (pktito's WAV reader, lsc.rs), so that kept audio comes back
+            // to the same samples
+            let k = (v * 32768.0).round().clamp(-32768.0, 32767.0) as i16;
+            buf.extend_from_slice(&k.to_le_bytes());
         }
         w.write_all(&buf)?;
     }
     w.into_inner().map_err(|e| e.into_error())?.sync_all()?;
     fs::rename(&tmp, &dst)?;
     Ok(dst)
+}
+
+/// Each WAV in dir of a transcript in `keep` kept as LSC1 in heard
+/// (audiocache), made from src(id), unless it is there already; then the
+/// WAV let go, but those of the ids in `handed`, which the window has and
+/// may be playing: it is looked at and let go under that lock, which whoever
+/// hands the window a WAV holds as it adds the id and looks for the file.
+/// A WAV that doesn't read, or whose LSC1 can't be written, stays.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn to_kept(
+    dir: &Path,
+    heard: &Path,
+    keep: &[String],
+    src: impl Fn(&str) -> crate::audiocache::Source,
+    handed: &std::sync::Mutex<Vec<String>>,
+) {
+    for id in keep {
+        let wav = wav_in(dir, id);
+        if !wav.is_file() {
+            continue;
+        }
+        if !crate::audiocache::has(heard, id) {
+            let Ok(x) = crate::decode::decode(&wav) else {
+                continue;
+            };
+            if crate::audiocache::save(heard, id, &src(id), &x).is_err() {
+                continue;
+            }
+        }
+        let h = handed.lock().unwrap();
+        if !h.iter().any(|h| h == id) {
+            let _ = fs::remove_file(&wav);
+        }
+    }
 }
 
 /// At the start of a run: let go of the audio no transcript in `keep` (the
@@ -165,5 +205,119 @@ pub fn cap(dir: &Path, keep: &[String]) {
         if total > CACHE_BYTES {
             let _ = fs::remove_file(p);
         }
+    }
+}
+
+#[cfg(all(test, not(any(target_os = "android", target_os = "ios"))))]
+mod kept_tests {
+    use super::*;
+    use crate::audiocache;
+
+    #[test]
+    fn wavs_become_lsc1_and_come_back_the_same() {
+        let d = std::env::temp_dir().join(format!("pkapp-to-kept-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let heard = d.join("heard");
+        let x: Vec<f32> = (0..48_000)
+            .map(|i| ((i as f32) * 0.01).sin() * 0.5)
+            .collect();
+        for id in ["a", "b", "playing", "gone"] {
+            save(&d, id, &x, 16_000).unwrap();
+        }
+        let wav_a = crate::decode::decode(&wav_in(&d, "a")).unwrap();
+        let src = |id: &str| audiocache::Source {
+            what: format!("/music/{id}.mp3"),
+            size: 1,
+            modified: 2,
+        };
+        let handed = std::sync::Mutex::new(vec!["playing".to_string()]);
+        let keep: Vec<String> = ["a", "b", "playing"].map(String::from).to_vec();
+        to_kept(&d, &heard, &keep, src, &handed);
+        // kept, the WAVs gone but the one playing and the one not asked about
+        for id in ["a", "b", "playing"] {
+            assert!(audiocache::has(&heard, id), "{id}");
+        }
+        assert!(!wav_in(&d, "a").exists() && !wav_in(&d, "b").exists());
+        assert!(wav_in(&d, "playing").exists() && wav_in(&d, "gone").exists());
+        // made again from LSC1, the WAV's samples, bit for bit
+        let y = audiocache::load_any(&heard, "a").unwrap();
+        assert_eq!(wav_a.len(), y.len());
+        assert!(wav_a
+            .iter()
+            .zip(&y)
+            .all(|(a, b)| a.to_bits() == b.to_bits()));
+        save(&d, "a", &y, 16_000).unwrap();
+        let again = crate::decode::decode(&wav_in(&d, "a")).unwrap();
+        assert!(again
+            .iter()
+            .zip(&y)
+            .all(|(a, b)| a.to_bits() == b.to_bits()));
+        // a second start: nothing to convert, the WAV made since let go
+        to_kept(&d, &heard, &keep, src, &std::sync::Mutex::new(Vec::new()));
+        assert!(!wav_in(&d, "a").exists() && !wav_in(&d, "playing").exists());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// PK_AUDIO_COPY=dir: 0.9.8's WAVs there converted, timed (cargo test
+    /// --release kept_tests::a_copy -- --ignored --nocapture).
+    #[test]
+    #[ignore]
+    fn a_copy() {
+        let d = PathBuf::from(std::env::var("PK_AUDIO_COPY").unwrap());
+        let keep: Vec<String> = fs::read_dir(&d)
+            .unwrap()
+            .flatten()
+            .filter_map(|f| {
+                f.file_name()
+                    .to_str()?
+                    .strip_suffix(".wav")
+                    .map(String::from)
+            })
+            .collect();
+        let before: u64 = keep
+            .iter()
+            .map(|id| fs::metadata(wav_in(&d, id)).unwrap().len())
+            .sum();
+        let heard = d.join("heard");
+        let long = keep
+            .iter()
+            .max_by_key(|id| fs::metadata(wav_in(&d, id)).map(|m| m.len()).unwrap_or(0))
+            .unwrap()
+            .clone();
+        let t = std::time::Instant::now();
+        let src = |id: &str| audiocache::Source {
+            what: id.into(),
+            size: 0,
+            modified: 0,
+        };
+        to_kept(&d, &heard, &keep, src, &std::sync::Mutex::new(Vec::new()));
+        let after: u64 = fs::read_dir(&heard)
+            .unwrap()
+            .flatten()
+            .map(|f| f.metadata().unwrap().len())
+            .sum();
+        println!(
+            "{} WAVs, {:.0} MB ({:.1} h) -> {:.0} MB LSC1 ({:.1}%), {:.1} s",
+            keep.len(),
+            before as f64 / 1e6,
+            before as f64 / 32000.0 / 3600.0,
+            after as f64 / 1e6,
+            100.0 * after as f64 / before as f64,
+            t.elapsed().as_secs_f64()
+        );
+        assert!(keep
+            .iter()
+            .all(|id| audiocache::load_any(&heard, id).is_some()));
+        // the longest, opened: its WAV made from LSC1 (main.rs, wav_from_kept)
+        let t = std::time::Instant::now();
+        let x = audiocache::load_any(&heard, &long).unwrap();
+        let read = t.elapsed().as_secs_f64();
+        save(&d, &long, &x, 16_000).unwrap();
+        println!(
+            "opening {long}, {:.1} min: LSC1 read {:.2} s, WAV written {:.2} s",
+            x.len() as f64 / 16_000.0 / 60.0,
+            read,
+            t.elapsed().as_secs_f64() - read
+        );
     }
 }

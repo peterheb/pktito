@@ -18,9 +18,15 @@ use std::path::{Path, PathBuf};
 
 /// Most the cache keeps, its oldest transcripts' let go first: LSC1 at 16 kHz
 /// holds 1,115 to 1,865 minutes a GiB of speech (PKT-50, ~/pktito-lsc), so 18
-/// to 31 hours, where f32 held four and a half. A phone's storage holds its
-/// photos too, and Android may empty the cache when it runs short.
+/// to 31 hours on a phone, where f32 held four and a half; a phone's storage
+/// holds its photos too, and Android may empty the cache when it runs short.
+/// A computer's 2 GiB, 37 to 62 hours of speech, where its 16-bit WAVs held
+/// 18; music takes more (the M4 Pro's 0.9.8 cache, much of it songs, came
+/// to 58% of its WAVs' bytes, so about 31 hours).
+#[cfg(any(target_os = "android", target_os = "ios"))]
 const CACHE_BYTES: u64 = 1 << 30;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+const CACHE_BYTES: u64 = 2 << 30;
 
 /// An entry's ending. The format's own version is in the file (LSC1).
 const EXT: &str = "lsnip";
@@ -83,6 +89,28 @@ pub fn load(dir: &Path, id: &str, src: &Source) -> Option<Vec<f32>> {
     }
 }
 
+/// The samples kept for transcript id whatever its recording has become
+/// since: the window's player plays what the transcript was made from (the
+/// desktop's audio cache, main.rs). None where there are none that read.
+pub fn load_any(dir: &Path, id: &str) -> Option<Vec<f32>> {
+    entries(dir)
+        .into_iter()
+        .filter(|e| id_of(&e.0) == Some(id))
+        .find_map(|(_, p)| {
+            let f = File::open(&p).ok()?;
+            let len = f.metadata().ok()?.len();
+            crate::lsc::read(&f, len)
+                .filter(|(rate, _)| *rate == crate::decode::RATE as u32)
+                .map(|(_, x)| x)
+        })
+}
+
+/// Whether transcript id has samples kept, as they are named; load_any
+/// says whether they read.
+pub fn has(dir: &Path, id: &str) -> bool {
+    entries(dir).iter().any(|e| id_of(&e.0) == Some(id))
+}
+
 /// x, transcript id's samples, made from src: written under another name and
 /// renamed into place, so that a crash part way leaves no entry, only a
 /// .part that the next prune lets go; then the id's entries for the
@@ -111,6 +139,7 @@ fn entries(dir: &Path) -> Vec<(String, PathBuf)> {
         return Vec::new();
     };
     list.flatten()
+        .filter(|f| f.file_type().is_ok_and(|t| t.is_file()))
         .map(|f| (f.file_name().to_string_lossy().into_owned(), f.path()))
         .collect()
 }
@@ -299,6 +328,7 @@ mod tests {
     fn a_new_transcript_adopts_the_old_ones_samples() {
         let d = dir("adopt");
         save(&d, "old", &src(), &signal()).unwrap();
+        assert!(has(&d, "old") && load_any(&d, "old").is_some());
         adopt(&d, "old", "new");
         assert!(load(&d, "old", &src()).is_none());
         assert_eq!(load(&d, "new", &src()).unwrap().len(), signal().len());

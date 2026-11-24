@@ -8,7 +8,8 @@
 
 use pktito_app::strings::{t, Problem};
 use pktito_app::{
-    audio, awake, decode, download, editions, format, model, pktito, recent, strings, transcribe,
+    audio, audiocache, awake, decode, download, editions, format, model, pktito, recent, strings,
+    transcribe,
 };
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -169,6 +170,74 @@ fn audio_dir(app: &AppHandle) -> Result<PathBuf, String> {
         .app_cache_dir()
         .map(|d| d.join("audio"))
         .map_err(|e| e.to_string())
+}
+
+/// Where each transcript's audio is kept as pktito heard it, an LSC1 file
+/// (audiocache.rs): what its player's WAV is made from when it is opened,
+/// and what finding its speakers reads. The WAVs in audio_dir are for
+/// playing only: this run's, and let go at the next start.
+fn heard_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    audio_dir(app).map(|d| d.join("heard"))
+}
+
+/// The transcripts whose WAV the window has been handed since the app
+/// started: the start's conversion of 0.9.8's WAVs (convert_wavs) leaves
+/// theirs, which may be playing.
+static HANDED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn handed(id: &str) {
+    HANDED.lock().unwrap().push(id.to_string());
+}
+
+/// Transcript id's WAV to play, if this run has made it.
+fn wav_there(app: &AppHandle, id: &str) -> Option<PathBuf> {
+    let wav = audio::wav_in(&audio_dir(app).ok()?, id);
+    // handed and looked for at once: convert_wavs lets go of a WAV under the
+    // same lock, so never of one this hands the window
+    let mut h = HANDED.lock().unwrap();
+    h.push(id.to_string());
+    wav.is_file().then_some(wav)
+}
+
+/// Transcript id's WAV to play, made from its kept audio (heard_dir): a
+/// 74-minute transcript's in 0.9 s on the M4 Pro (audio.rs, kept_tests), on
+/// reload_audio's thread, the transcript on the screen meanwhile. None
+/// where none is kept.
+fn wav_from_kept(app: &AppHandle, id: &str) -> Option<PathBuf> {
+    let x = audiocache::load_any(&heard_dir(app).ok()?, id)?;
+    audio::save(&audio_dir(app).ok()?, id, &x, decode::RATE as u32).ok()
+}
+
+/// 0.9.8 kept every transcript's audio as a WAV to play: each one the recent
+/// list has, kept as LSC1 instead, and the WAVs let go but those the window
+/// has been handed (audio::to_kept). Off the window's thread: this Mac's
+/// 10.5 hours took 35 s, to 58% of the WAVs' bytes (music in them; speech
+/// is nearer a third).
+fn convert_wavs(app: &AppHandle, keep: &[String]) {
+    let (Ok(dir), Ok(heard), Ok(data)) = (audio_dir(app), heard_dir(app), data_dir(app)) else {
+        return;
+    };
+    audio::to_kept(
+        &dir,
+        &heard,
+        keep,
+        |id| {
+            recent::load(&data, id)
+                .map(|t| source_of(&t.item.path))
+                .unwrap_or_else(|_| source_of(&audio::wav_in(&dir, id)))
+        },
+        &HANDED,
+    );
+}
+
+/// What a kept audio's name says it was made from (audiocache::Source).
+fn source_of(path: &Path) -> audiocache::Source {
+    let (size, modified) = recent::stamp(path);
+    audiocache::Source {
+        what: path.to_string_lossy().into_owned(),
+        size,
+        modified: modified as i64,
+    }
 }
 
 /// A catalog model as the window offers it (editions::view): its entry,
@@ -738,9 +807,14 @@ fn speakers_of(app: &AppHandle, id: &str) -> Result<Found, Problem> {
     let path = model::diarizer_file(&data).ok_or_else(|| Problem::new("speakers.no_model"))?;
     let mut t = recent::load(&data, id)?;
     // the recording as pktito heard it, or the file again if the cache let it go
-    let wav = audio::wav_in(&audio_dir(app)?, id);
-    let x =
-        decode::decode(if wav.is_file() { &wav } else { &t.item.path }).map_err(|e| e.problem())?;
+    let x = match audiocache::load_any(&heard_dir(app)?, id) {
+        Some(x) => x,
+        None => {
+            let wav = audio::wav_in(&audio_dir(app)?, id);
+            decode::decode(if wav.is_file() { &wav } else { &t.item.path })
+                .map_err(|e| e.problem())?
+        }
+    };
     let mut slot = state.diarizer.lock().unwrap();
     let d = ensure_diarizer(&mut slot, &path).map_err(Problem::from)?;
     let heard_by = d.model.name();
@@ -1325,6 +1399,16 @@ fn job(app: &AppHandle, id: u32, path: &Path) {
         .ok()
         .and_then(|d| audio::save(&d, &key, &x, decode::RATE as u32).ok())
         .map(|p| p.to_string_lossy().into_owned());
+    handed(&key);
+    // and kept, read to its end, as LSC1 (heard_dir), off this thread: an
+    // hour is about 3 s on the M4 Pro (audio::to_kept's measure), which the
+    // transcript's end need not wait for
+    if whole {
+        if let Ok(heard) = heard_dir(app) {
+            let (key, src, x) = (key.clone(), source_of(path), x.clone());
+            std::thread::spawn(move || audiocache::save(&heard, &key, &src, &x));
+        }
+    }
     send(JobEvent {
         step: "transcribing",
         done: if whole { 1.0 } else { 0.0 },
@@ -1376,9 +1460,10 @@ fn job(app: &AppHandle, id: u32, path: &Path) {
                     hidden: false,
                 },
             );
-            if let (Ok(gone), Ok(dir)) = (&kept, audio_dir(app)) {
+            if let (Ok(gone), Ok(dir), Ok(heard)) = (&kept, audio_dir(app), heard_dir(app)) {
                 for g in gone {
                     let _ = fs::remove_file(audio::wav_in(&dir, g));
+                    audiocache::remove(&heard, g);
                 }
                 audio::cap(
                     &dir,
@@ -1442,10 +1527,9 @@ struct Opened {
 #[tauri::command]
 fn open_recent(app: AppHandle, id: String) -> Result<Opened, Problem> {
     let transcript = recent::load(&data_dir(&app)?, &id)?;
-    let wav = audio::wav_in(&audio_dir(&app)?, &id);
     Ok(Opened {
         transcript,
-        audio: wav.is_file().then(|| wav.to_string_lossy().into_owned()),
+        audio: wav_there(&app, &id).map(|p| p.to_string_lossy().into_owned()),
     })
 }
 
@@ -1539,6 +1623,9 @@ fn gstreamer_missing() -> &'static [&'static str] {
 #[tauri::command]
 async fn reload_audio(app: AppHandle, id: String) -> Result<String, Problem> {
     tauri::async_runtime::spawn_blocking(move || {
+        if let Some(p) = wav_there(&app, &id).or_else(|| wav_from_kept(&app, &id)) {
+            return Ok(p.to_string_lossy().into_owned());
+        }
         let t = recent::load(&data_dir(&app)?, &id)?;
         if !t.item.path.is_file() {
             return Err(Problem::new("play.moved"));
@@ -1550,6 +1637,8 @@ async fn reload_audio(app: AppHandle, id: String) -> Result<String, Problem> {
         }
         let p = audio::save(&audio_dir(&app)?, &id, &x, decode::RATE as u32)
             .map_err(|e| e.to_string())?;
+        handed(&id);
+        let _ = audiocache::save(&heard_dir(&app)?, &id, &source_of(&t.item.path), &x);
         Ok(p.to_string_lossy().into_owned())
     })
     .await
@@ -1562,8 +1651,10 @@ async fn reload_audio(app: AppHandle, id: String) -> Result<String, Problem> {
 fn clear_recent(app: AppHandle) -> Result<(), Problem> {
     let data = data_dir(&app)?;
     let dir = audio_dir(&app)?;
+    let heard = heard_dir(&app)?;
     for i in recent::list(&data) {
         let _ = fs::remove_file(audio::wav_in(&dir, &i.id));
+        audiocache::remove(&heard, &i.id);
     }
     recent::clear(&data);
     Ok(())
@@ -1681,6 +1772,9 @@ fn forget_recent(app: AppHandle, id: String) -> Result<(), Problem> {
     recent::remove(&data, &id)?;
     if let Ok(dir) = audio_dir(&app) {
         let _ = fs::remove_file(audio::wav_in(&dir, &id));
+    }
+    if let Ok(heard) = heard_dir(&app) {
+        audiocache::remove(&heard, &id);
     }
     Ok(())
 }
@@ -2562,14 +2656,17 @@ fn main() {
             }
             // the audio no transcript on the recent list needs, from runs
             // before; before the window opens, so none of this run's goes too
-            if let (Ok(data), Ok(dir)) = (data_dir(app.handle()), audio_dir(app.handle())) {
-                audio::prune(
-                    &dir,
-                    &recent::list(&data)
-                        .into_iter()
-                        .map(|i| i.id)
-                        .collect::<Vec<_>>(),
-                );
+            if let (Ok(data), Ok(dir), Ok(heard)) = (
+                data_dir(app.handle()),
+                audio_dir(app.handle()),
+                heard_dir(app.handle()),
+            ) {
+                let keep: Vec<String> = recent::list(&data).into_iter().map(|i| i.id).collect();
+                audio::prune(&dir, &keep);
+                audiocache::prune(&heard, &keep);
+                // then the WAVs, 0.9.8's converted (convert_wavs)
+                let app = app.handle().clone();
+                std::thread::spawn(move || convert_wavs(&app, &keep));
             }
             #[cfg(target_os = "macos")]
             menu_bar(app)?;
