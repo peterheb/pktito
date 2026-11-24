@@ -385,6 +385,11 @@ final class Transcriber {
                 }.value
                 if let moved { self.url = moved }
                 transcript = t
+                // the transcript as it ended, in place of the sentences
+                // shown as it went: made again from the speakers as they
+                // ended, a voice held late "other" (transcribe.rs, run_with;
+                // Android's TranscribeService)
+                segments = t.segments
                 stretches = t.stretches
                 done = t.complete ? 1 : done
                 step = t.complete ? .done : .stopped

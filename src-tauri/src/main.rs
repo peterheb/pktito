@@ -1035,6 +1035,13 @@ struct JobEvent {
     audio: Option<String>,
     /// A video's frame rate, 0 for audio: for times in frames.
     fps: f64,
+    /// Once it is done: the transcript as it ended, which the window shows
+    /// in place of the sentences that came as it went. A run with speakers
+    /// is made again at the end from the held run's rows as they ended
+    /// (transcribe::run_with), so its speakers may differ from those the
+    /// sentences came with: a voice held later, "other" (PKT-49).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    whole: Vec<transcribe::Segment>,
     /// With the outline: whether the run finds the speakers too, as the
     /// switch was on and the diarizer downloaded, so that the strip keeps
     /// the speaker bar's place from the start.
@@ -1351,7 +1358,7 @@ fn job(app: &AppHandle, id: u32, path: &Path) {
                 &recent::Transcript {
                     item,
                     peaks,
-                    segments,
+                    segments: segments.clone(),
                     names: Vec::new(),
                     stretches: stretches.clone(),
                     diarizer: heard_by.clone(),
@@ -1373,6 +1380,7 @@ fn job(app: &AppHandle, id: u32, path: &Path) {
             send(JobEvent {
                 step: "done",
                 done: 1.0,
+                whole: segments,
                 duration,
                 took,
                 transcribed,

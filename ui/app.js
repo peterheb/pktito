@@ -1623,6 +1623,9 @@ listen("job", (e) => {
     paceNow(f);
   }
   f.segments.push(...j.segments);
+  // done: the transcript as it ended, made again from the speakers as they
+  // ended, a voice held late in the recording "other" (main.rs, JobEvent)
+  if (j.step === "done" && j.whole) f.segments = j.whole;
   if (j.step === "error") f.problem = j.problem;
   if (j.step === "done") {
     Object.assign(f, {
