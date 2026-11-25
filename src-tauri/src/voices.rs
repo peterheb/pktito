@@ -780,6 +780,57 @@ mod tests {
         let _ = fs::remove_dir_all(&data);
     }
 
+    /// Two recordings end to end: VOICES_A and VOICES_B, each a path
+    /// without its extension to a 16 kHz WAV and pktito-c speakers' turns
+    /// (.wav, .tsv); VOICES_NAMES, "n=Name,..." for A's speakers. A heard
+    /// and named, then B heard: B's names as proposed.
+    #[test]
+    #[ignore]
+    fn two_recordings() {
+        let get = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k}"));
+        let read = |p: &str| {
+            let x = crate::decode::decode(Path::new(&format!("{p}.wav"))).unwrap();
+            let st: Vec<Stretch> = fs::read_to_string(format!("{p}.tsv"))
+                .unwrap()
+                .lines()
+                .filter_map(|l| {
+                    let p: Vec<&str> = l.split_whitespace().collect();
+                    Some(Stretch {
+                        start: p.first()?.parse().ok()?,
+                        end: p.get(1)?.parse().ok()?,
+                        speaker: p.get(2)?.parse().ok()?,
+                    })
+                })
+                .collect();
+            (x, st)
+        };
+        let m = pktito::Model::load(Path::new(&get("PKTITO_EMBEDDER"))).unwrap();
+        let mut e = Embed::new(&m, 2).unwrap();
+        let data = tmp("two");
+        set_on(&data, true).unwrap();
+        let (a, b) = (get("VOICES_A"), get("VOICES_B"));
+        let (xa, sa) = read(&a);
+        transcript(&data, "1", &a, 8);
+        hear(&data, "1", cut(&xa, &sa), &mut e).unwrap();
+        let mut names = vec![String::new(); 8];
+        for kv in get("VOICES_NAMES").split(',') {
+            let (n, name) = kv.split_once('=').unwrap();
+            names[n.parse::<usize>().unwrap() - 1] = name.to_string();
+        }
+        renamed_by_hand(&data, "1", &vec![String::new(); 8], &names).unwrap();
+        let (xb, sb) = read(&b);
+        transcript(&data, "2", &b, 8);
+        let r = hear(&data, "2", cut(&xb, &sb), &mut e).unwrap();
+        println!("B: {:?}", r.map(|r| (r.names, r.proposed)));
+        let s = load_store(&data);
+        println!(
+            "saved: {} named, {} others",
+            s.people.iter().filter(|p| !p.name.is_empty()).count(),
+            s.people.iter().filter(|p| p.name.is_empty()).count()
+        );
+        let _ = fs::remove_dir_all(&data);
+    }
+
     fn voice(n: u32, k: usize) -> Voice {
         Voice {
             speaker: n,
