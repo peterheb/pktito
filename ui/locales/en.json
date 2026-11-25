@@ -259,7 +259,7 @@
   "speakers.limit_about": "The speaker model can tell up to {n} speakers apart. With more voices than that, some get mixed up.",
   "speakers.no_model": "The speaker model isn’t downloaded",
   "voices.ask_title": "Recognize speakers across files?",
-  "voices.ask_about": "When you name a speaker, pktito can suggest that name in your other transcripts where the same voice is heard. Short speaker clips will be saved on your device. They never leave it, and you can delete them in Saved speakers.",
+  "voices.ask_about": "When you name a speaker, pktito can suggest that name in your other transcripts where the same voice is heard. Short speaker clips will be saved on your device. pktito never sends them anywhere, and you can delete them in Saved speakers.",
   "voices.ask_yes": "Recognize speakers",
   "voices.ask_no": "No thanks",
   "voices.recognized": "Recognized from your other transcripts:",
