@@ -9,7 +9,7 @@
 use pktito_app::strings::{t, Problem};
 use pktito_app::{
     audio, audiocache, awake, decode, download, editions, format, model, pktito, recent, strings,
-    transcribe,
+    transcribe, voices,
 };
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -39,10 +39,21 @@ struct Diarizer {
     path: PathBuf,
 }
 
+/// The speaker embedder and its model, loaded the first time a
+/// transcript's speakers are heard (voices.rs) and kept. The embedder goes
+/// first, before the model it reads.
+struct Embedder {
+    embed: pktito::Embed,
+    #[allow(dead_code)]
+    model: pktito::Model,
+    path: PathBuf,
+}
+
 #[derive(Default)]
 struct AppState {
     engine: Mutex<Option<Engine>>,
     diarizer: Mutex<Option<Diarizer>>,
+    embedder: Mutex<Option<Embedder>>,
     /// The model download under way, paused or failed: one at a time.
     download: Mutex<Option<Arc<download::Job>>>,
     /// The transcription asked to stop, by id; 0 for none.
@@ -381,6 +392,67 @@ fn ensure_diarizer<'a>(
         });
     }
     Ok(slot.as_mut().unwrap())
+}
+
+/// The speaker embedder's model where it is here; else fetched, quietly,
+/// where the build offers one (model::EMBEDDER: 5.7 MB, a download the
+/// window need not show), and loaded. None where there is none to load.
+fn ensure_embedder<'a>(slot: &'a mut Option<Embedder>, data: &Path) -> Option<&'a mut Embedder> {
+    let path = match model::embedder_file(data) {
+        Some(p) => p,
+        None => {
+            let e = model::EMBEDDER?;
+            let dir = data.join("models");
+            fs::create_dir_all(&dir).ok()?;
+            let w = model::Wanted::diarizer(&dir, &e);
+            download::Job::for_file(&w).run_file(&w, &|_| {})?
+        }
+    };
+    if slot.as_ref().is_none_or(|e| e.path != path) {
+        *slot = None;
+        let model = pktito::Model::load(&path).ok()?;
+        // two threads: a transcript's clips are a few dozen 4 s clips,
+        // heard after its transcript is shown
+        let embed = pktito::Embed::new(&model, 2).ok()?;
+        *slot = Some(Embedder { embed, model, path });
+    }
+    slot.as_mut()
+}
+
+/// A transcript's speakers heard, off the caller's thread: their clips
+/// embedded and kept, and with recognizing speakers on, each saved or
+/// recognized; the window told of names that changed ("voices"). Then the
+/// voices of transcripts let go from the recent list let go too.
+fn hear_voices(app: &AppHandle, id: &str, x: &[f32], stretches: &[transcribe::Stretch]) {
+    if stretches.iter().all(|g| g.speaker == 0) {
+        return;
+    }
+    let Ok(data) = data_dir(app) else {
+        return;
+    };
+    let cut = voices::cut(x, stretches);
+    let (app, id) = (app.clone(), id.to_string());
+    std::thread::spawn(move || {
+        let state = app.state::<AppState>();
+        let mut slot = state.embedder.lock().unwrap();
+        let Some(e) = ensure_embedder(&mut slot, &data) else {
+            return;
+        };
+        let t = Instant::now();
+        match voices::hear(&data, &id, cut, &mut e.embed) {
+            Ok(r) => {
+                if std::env::var_os("PKTITO_VOICES_LOG").is_some() {
+                    eprintln!("voices: {id} heard in {:.3} s", t.elapsed().as_secs_f64());
+                }
+                if let Some(r) = r {
+                    let _ = app.emit("voices", r);
+                }
+            }
+            Err(why) => eprintln!("voices: {id}: {why}"),
+        }
+        drop(slot);
+        voices::prune(&data);
+    });
 }
 
 /// On a Mac, the encoder on the Neural Engine, the Core ML model at
@@ -853,6 +925,7 @@ fn speakers_of(app: &AppHandle, id: &str) -> Result<Found, Problem> {
     // found because they were asked for: shown
     t.hidden = false;
     recent::replace(&data, &t)?;
+    hear_voices(app, id, &x, &t.stretches);
     Ok(Found {
         segments: t.segments,
         stretches: t.stretches,
@@ -1460,6 +1533,9 @@ fn job(app: &AppHandle, id: u32, path: &Path) {
                     hidden: false,
                 },
             );
+            if kept.is_ok() && whole {
+                hear_voices(app, &key, &x, &stretches);
+            }
             if let (Ok(gone), Ok(dir), Ok(heard)) = (&kept, audio_dir(app), heard_dir(app)) {
                 for g in gone {
                     let _ = fs::remove_file(audio::wav_in(&dir, g));
@@ -1522,14 +1598,18 @@ struct Opened {
     transcript: recent::Transcript,
     /// Its audio, if the cache still has it.
     audio: Option<String>,
+    /// Its speakers whose names were proposed (voices.rs), for "Not".
+    proposed: Vec<u32>,
 }
 
 #[tauri::command]
 fn open_recent(app: AppHandle, id: String) -> Result<Opened, Problem> {
-    let transcript = recent::load(&data_dir(&app)?, &id)?;
+    let data = data_dir(&app)?;
+    let transcript = recent::load(&data, &id)?;
     Ok(Opened {
         transcript,
         audio: wav_there(&app, &id).map(|p| p.to_string_lossy().into_owned()),
+        proposed: voices::proposed(&data, &id),
     })
 }
 
@@ -1657,6 +1737,7 @@ fn clear_recent(app: AppHandle) -> Result<(), Problem> {
         audiocache::remove(&heard, &i.id);
     }
     recent::clear(&data);
+    voices::prune(&data);
     Ok(())
 }
 
@@ -1776,6 +1857,7 @@ fn forget_recent(app: AppHandle, id: String) -> Result<(), Problem> {
     if let Ok(heard) = heard_dir(&app) {
         audiocache::remove(&heard, &id);
     }
+    voices::prune(&data);
     Ok(())
 }
 
@@ -1791,7 +1873,93 @@ fn set_speakers(
     stretches: Vec<transcribe::Stretch>,
     hidden: bool,
 ) -> Result<(), Problem> {
-    recent::set_speakers(&data_dir(&app)?, &id, segments, names, stretches, hidden)
+    let data = data_dir(&app)?;
+    let old = recent::load(&data, &id)?.names;
+    let new = names.clone();
+    recent::set_speakers(&data, &id, segments, names, stretches, hidden)?;
+    // a speaker named: saved as that person, and the named people
+    // proposed wherever else they are recognized
+    if old != new {
+        for r in voices::renamed_by_hand(&data, &id, &old, &new).map_err(Problem::from)? {
+            let _ = app.emit("voices", r);
+        }
+    }
+    Ok(())
+}
+
+/// The saved speakers, for the Speakers screen: whether recognizing them
+/// is on (None: not asked yet) and the people, named first.
+#[derive(Serialize)]
+struct VoicesList {
+    on: Option<bool>,
+    people: Vec<voices::Listed>,
+}
+
+#[tauri::command]
+fn voices_list(app: AppHandle) -> Result<VoicesList, Problem> {
+    let (on, people) = voices::list(&data_dir(&app)?);
+    Ok(VoicesList { on, people })
+}
+
+/// The ask answered: recognizing speakers on or off. On, the speakers of
+/// every transcript already heard are saved, and the names that changes
+/// sent to the window.
+#[tauri::command]
+fn voices_on(app: AppHandle, on: bool) -> Result<(), Problem> {
+    let data = data_dir(&app)?;
+    for r in voices::set_on(&data, on).map_err(Problem::from)? {
+        let _ = app.emit("voices", r);
+    }
+    Ok(())
+}
+
+/// "Not {name}" on speaker n of transcript id: the names as they are now.
+#[tauri::command]
+fn voice_not(app: AppHandle, id: String, n: u32) -> Result<Option<voices::Renamed>, Problem> {
+    voices::not(&data_dir(&app)?, &id, n).map_err(Problem::from)
+}
+
+/// Transcript id's proposed names kept as they are.
+#[tauri::command]
+fn voice_keep(app: AppHandle, id: String) -> Result<(), Problem> {
+    voices::keep(&data_dir(&app)?, &id).map_err(Problem::from)
+}
+
+/// A saved speaker renamed on the Speakers screen; every transcript whose
+/// names that changed is sent to the window.
+#[tauri::command]
+fn voice_rename(app: AppHandle, person: String, name: String) -> Result<(), Problem> {
+    let data = data_dir(&app)?;
+    for r in voices::rename_person(&data, &person, &name).map_err(Problem::from)? {
+        let _ = app.emit("voices", r);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn voice_delete(app: AppHandle, person: String) -> Result<(), Problem> {
+    voices::delete_person(&data_dir(&app)?, &person).map_err(Problem::from)
+}
+
+#[tauri::command]
+fn voices_delete_all(app: AppHandle) -> Result<(), Problem> {
+    voices::delete_all(&data_dir(&app)?).map_err(Problem::from)
+}
+
+/// A saved speaker's clip, to play: a copy in the audio cache, where the
+/// window's player reads from (the asset protocol's scope, and audio_url
+/// on Linux); the copies go with the cache's other WAVs at the next start.
+#[tauri::command]
+fn voice_audio(app: AppHandle, person: String) -> Result<String, Problem> {
+    if person.is_empty() || !person.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(Problem::new("play.cant"));
+    }
+    let src = voices::person_wav(&data_dir(&app)?, &person);
+    let dir = audio_dir(&app)?;
+    fs::create_dir_all(&dir).map_err(|e| Problem::from(e.to_string()))?;
+    let dst = audio::wav_in(&dir, &format!("voice-{person}"));
+    fs::copy(&src, &dst).map_err(|_| Problem::new("play.cant"))?;
+    Ok(dst.to_string_lossy().into_owned())
 }
 
 /// pktito-cli on the PATH, from the macOS menu bar's Install Command Line
@@ -2713,6 +2881,14 @@ fn main() {
             reveal,
             open_link,
             set_speakers,
+            voices_list,
+            voices_on,
+            voice_not,
+            voice_keep,
+            voice_rename,
+            voice_delete,
+            voices_delete_all,
+            voice_audio,
             find_speakers,
             download_diarizer,
             text_of,

@@ -173,6 +173,19 @@ pub fn diarizer_file(data: &Path) -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
+/// The speaker embedder's model (build.rs's EMBEDDER, models.json's first
+/// embed entry), which recognizes a speaker across recordings (voices.rs):
+/// in the app's models where it has been downloaded. PKTITO_EMBEDDER, a
+/// .pkf's path, stands for it, for work on the app before the file is
+/// served.
+pub fn embedder_file(data: &Path) -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("PKTITO_EMBEDDER").map(PathBuf::from) {
+        return p.is_file().then_some(p);
+    }
+    let p = data.join("models").join(EMBEDDER?.model.file);
+    p.is_file().then_some(p)
+}
+
 /// The diarizer's files in dir, the models folder, deleted to free their
 /// room, as Manage models deletes a model's: its model and what a download
 /// of it kept, or with part what the download kept alone, each with its
