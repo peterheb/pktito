@@ -560,13 +560,17 @@ pub struct Listed {
     /// The transcripts on the recent list they speak in.
     pub transcripts: usize,
     pub audio: bool,
+    /// The file of the transcript they were saved from, while it is on the
+    /// recent list: what an Other is told apart by.
+    pub file: String,
 }
 
 /// The people, named first by name, then the Others, newest first; and
 /// whether recognizing is on (None: not asked).
 pub fn list(data: &Path) -> (Option<bool>, Vec<Listed>) {
     let store = load_store(data);
-    let ids: Vec<String> = recent::list(data).into_iter().map(|i| i.id).collect();
+    let items = recent::list(data);
+    let ids: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
     let heard: Vec<Heard> = ids.iter().filter_map(|i| load_heard(data, i)).collect();
     let mut out: Vec<Listed> = store
         .people
@@ -580,6 +584,11 @@ pub fn list(data: &Path) -> (Option<bool>, Vec<Listed>) {
                 .filter(|h| h.voices.iter().any(|v| v.person.as_deref() == Some(&p.id)))
                 .count(),
             audio: person_wav(data, &p.id).is_file(),
+            file: items
+                .iter()
+                .find(|i| i.id == p.from)
+                .map(|i| i.name.clone())
+                .unwrap_or_default(),
         })
         .collect();
     out.sort_by(|a, b| match (a.name.is_empty(), b.name.is_empty()) {

@@ -311,6 +311,10 @@ struct Status {
     video: &'static [&'static str],
     /// The model that tells the speakers apart, where this build offers one.
     diarizer: Option<DiarizerOffer>,
+    /// Whether speakers can be recognized across recordings: the build
+    /// offers the speaker embedder (model::EMBEDDER), or PKTITO_EMBEDDER
+    /// names its file (voices.rs).
+    voices: bool,
 }
 
 /// The diarizer as the Speakers switch offers it: what it is, its size, and
@@ -661,6 +665,7 @@ fn status(app: AppHandle, state: State<'_, AppState>) -> Result<Status, Problem>
             kept: model::Wanted::diarizer(&data.join("models"), &d).partial(),
             have: model::diarizer_file(&data).is_some(),
         }),
+        voices: model::EMBEDDER.is_some() || model::embedder_file(&data).is_some(),
     })
 }
 

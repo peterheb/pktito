@@ -1295,6 +1295,7 @@ async function openRecent(id) {
       recentId: t.id,
       fps: t.fps || 0,
       lone: batch,
+      proposed: t.proposed || [],
     });
     files.push(f);
     sel = f.id;
@@ -1371,10 +1372,12 @@ $("recent-list").onclick = (e) => {
 let answer = null,
   askFrom = null;
 
-function ask(title, text, yes, from, { safe = false } = {}) {
+function ask(title, text, yes, from, { safe = false, no = "" } = {}) {
   $("ask-title").textContent = title;
   $("ask-text").textContent = text;
   $("ask-yes").textContent = yes;
+  // Cancel, unless the question's no has words of its own
+  $("ask-no").textContent = no || t("ask.cancel");
   // a yes that destroys nothing, such as a download, is the default
   $("ask-yes").classList.toggle("pk-btn-del", !safe);
   $("ask-yes").classList.toggle("pk-btn-primary", safe);
@@ -1515,6 +1518,8 @@ function newFile(path) {
     model: "",
     recentId: null,
     problem: null,
+    // its speakers whose names were proposed (voicesShown)
+    proposed: [],
   };
 }
 
@@ -3741,6 +3746,8 @@ function updateSpeakers(f, review) {
     : running
       ? t(f.diarizing ? "speakers.stop" : "speakers.show")
       : t(n > 0 ? "speakers.show" : "speakers.find");
+  // names proposed from other transcripts, each with its Not (voicesShown)
+  voicesShown(f, offer && !running && spkShown(f));
   // the names once it is done: renamed while it runs, a name would have
   // to follow the turns as they come
   const on = offer && !running && spkShown(f) && !!prefs.names;
@@ -3786,13 +3793,21 @@ function speakersMenu(f, anchor, keys) {
       ? `<p class="pk-menu-note">${esc(t("speakers.limit_about", { n: num(SPEAKERS) }))}</p>`
       : "") +
     `<div class="pk-menu-sep" aria-hidden="true"></div>` +
-    checkHtml("names", esc(t("speakers.names")));
+    checkHtml("names", esc(t("speakers.names"))) +
+    (st.voices
+      ? `<div class="pk-menu-sep" aria-hidden="true"></div>` +
+        `<button class="pk-mi" type="button" role="menuitem" data-voices><span>${esc(t("voices.open"))}</span></button>`
+      : "");
   openMenu(anchor, keys, html, "down right", (m) => {
     m.onclick = (e) => {
       if (e.target.closest("[data-hide]")) {
         closeMenu();
         f.hidden = true;
         return spkChanged(f);
+      }
+      if (e.target.closest("[data-voices]")) {
+        closeMenu();
+        return openVoices(anchor);
       }
       const b = e.target.closest("[data-s]");
       if (!b) return;
@@ -4063,6 +4078,316 @@ async function findSpeakers(f) {
 
 /* How far the find has got (main.rs, Finding), a whole percent at a time,
    and the bar's stretches since the last */
+/* ------------------------------------------------------------ voices -- */
+
+/* Speakers recognized across recordings (main.rs, voices.rs; PKT-48):
+   asked once, at the first rename, whether to; then every speaker is
+   saved, an Other until named, and a speaker in a new transcript whose
+   voice is a named person's is given their name outright, with a Not
+   beside it (Peter, 2026-11-23: one ask, no decisions after it but the
+   corrections). How a voice is matched is the engine's, and no word here
+   names it. */
+let voicesOn = null; // null until asked, then the answer (st.voices)
+let voicesAsking = false;
+
+async function voicesLoad() {
+  if (!st || !st.voices) return null;
+  try {
+    const v = await invoke("voices_list");
+    voicesOn = v.on;
+    return v;
+  } catch (e) {
+    return null;
+  }
+}
+
+/* the first rename's question, once: yes or no, it isn't asked again; the
+   Saved speakers sheet turns it on or off after */
+async function voicesAsk() {
+  if (!st.voices || voicesAsking) return;
+  if (voicesOn === null) await voicesLoad();
+  if (voicesOn !== null) return;
+  voicesAsking = true;
+  const yes = await ask(
+    t("voices.ask_title"),
+    t("voices.ask_about"),
+    t("voices.ask_yes"),
+    null,
+    { safe: true, no: t("voices.ask_no") },
+  );
+  voicesAsking = false;
+  voicesOn = yes;
+  invoke("voices_on", { on: yes }).catch(toastErr);
+}
+
+/* names that changed elsewhere: a person recognized, renamed or proposed
+   in a transcript (main.rs, "voices") */
+listen("voices", (e) => {
+  const r = e.payload;
+  for (const f of files.filter((x) => x.recentId === r.recent)) {
+    f.names = r.names;
+    f.proposed = r.proposed;
+    if (current() === f) spkRefresh(f);
+  }
+  if (!$("voices").hidden) renderVoices();
+});
+
+/* Under the strip, where a transcript's speakers were recognized: each
+   proposed name with its speaker's mark and a Not, and Keep, which leaves
+   the names as they are and the line gone. */
+function voicesShown(f, on) {
+  const el = $("recognized"),
+    who = on ? (f.proposed || []).filter((x) => present(f).includes(x)) : [];
+  el.hidden = !who.length;
+  if (!who.length) return void (el.innerHTML = "");
+  el.innerHTML =
+    `<span class="pk-small">${esc(t("voices.recognized"))}</span>` +
+    who
+      .map(
+        (x) =>
+          `<span class="pk-rec"><span class="pk-rec-name">${markHtml(x)}${esc(nameOf(f, x))}</span>` +
+          `<button class="pk-btn pk-rec-btn" type="button" data-not="${x}">${esc(t("voices.not", { name: nameOf(f, x) }))}</button></span>`,
+      )
+      .join("") +
+    `<button class="pk-btn pk-btn-ghost pk-rec-btn" type="button" data-keep title="${esc(t("voices.keep_label"))}">${esc(t("voices.keep"))}</button>`;
+}
+
+$("recognized").onclick = (e) => {
+  const f = current();
+  if (!f || !f.recentId) return;
+  const b = e.target.closest("[data-not]");
+  if (b) return voiceNot(f, Number(b.dataset.not));
+  if (e.target.closest("[data-keep]")) {
+    f.proposed = [];
+    invoke("voice_keep", { id: f.recentId }).catch(toastErr);
+    spkRefresh(f);
+  }
+};
+
+/* Not {name}: the speaker is "Speaker n" again, and never proposed as
+   that person again; another named person may be proposed in their place */
+async function voiceNot(f, n) {
+  if (!f.recentId) return;
+  try {
+    const r = await invoke("voice_not", { id: f.recentId, n });
+    if (r) {
+      f.names = r.names;
+      f.proposed = r.proposed;
+    }
+    spkRefresh(f);
+  } catch (e) {
+    toastErr(e);
+  }
+}
+
+/* Saved speakers: the people, named first, by name, each with Play,
+   Rename and Delete; then the Others, the voices saved and not named,
+   under a heading that opens them, newest first; Delete all. A sheet as
+   Manage models is. */
+let voicesFrom = null,
+  voicesOthers = false,
+  voicesRenaming = "",
+  clip = null; // the clip playing: { id, audio }
+
+async function openVoices(from) {
+  if (!st || !st.voices || !$("voices").hidden) return;
+  voicesFrom = from;
+  $("voices").hidden = false;
+  await renderVoices();
+  const b = $("voices-body").querySelector("button:not([disabled])");
+  (b || $("voices-close")).focus({ preventScroll: true });
+}
+
+/* false if it was not open */
+function closeVoices() {
+  if ($("voices").hidden) return false;
+  $("voices").hidden = true;
+  stopClip();
+  voicesRenaming = "";
+  if (voicesFrom && voicesFrom.isConnected)
+    voicesFrom.focus({ preventScroll: true });
+  voicesFrom = null;
+  return true;
+}
+
+function stopClip() {
+  if (!clip) return;
+  clip.audio.pause();
+  clip = null;
+}
+
+async function renderVoices() {
+  const v = await voicesLoad();
+  if (!v) return;
+  const people = v.people.filter((p) => p.name),
+    others = v.people.filter((p) => !p.name);
+  const row = (p) => {
+    // an Other's buttons stand on the box their heading opens
+    const on = p.name ? "" : " pk-btn-ground";
+    const id = `voice-${p.id}`,
+      name = p.name || t("voices.unnamed"),
+      playing = clip && clip.id === p.id;
+    const sub = p.file ? t("voices.from", { file: p.file }) : "";
+    const text =
+      voicesRenaming === p.id
+        ? `<input class="pk-field" type="text" data-field="${p.id}" value="${esc(p.name)}" aria-label="${esc(t("speakers.name"))}" autocomplete="off" spellcheck="false">`
+        : `<span class="pk-ui" id="${id}">${esc(name)}</span>`;
+    return (
+      `<li><button class="pk-btn pk-btn-ghost pk-btn-ico" type="button" data-play="${p.id}"${p.audio ? "" : " disabled"} ` +
+      `aria-label="${esc(t(playing ? "voices.pause" : "voices.play", { name }))}">${playing ? ICON.pause : ICON.play}</button>` +
+      `<div class="pk-kept-text">${text}${sub ? `<small class="pk-small">${esc(sub)}</small>` : ""}</div>` +
+      `<button class="pk-btn${on}" type="button" data-rename-voice="${p.id}" aria-describedby="${id}">${esc(t(p.name ? "voices.rename" : "voices.name"))}</button>` +
+      `<button class="pk-btn pk-btn-del${on}" type="button" data-delete-voice="${p.id}" aria-describedby="${id}">${esc(t("manage.delete"))}</button></li>`
+    );
+  };
+  let html = "";
+  if (v.on === false) html += `<p class="pk-small">${esc(t("voices.off"))}</p>`;
+  else if (!v.people.length)
+    html += `<p class="pk-small">${esc(t("voices.none"))}</p>`;
+  if (people.length)
+    html += `<ul class="pk-kept pk-voices">${people.map(row).join("")}</ul>`;
+  if (others.length)
+    html +=
+      `<details class="pk-details pk-voices-others"${voicesOthers ? " open" : ""}><summary class="pk-ui">${esc(t("voices.others", { n: num(others.length) }))}</summary>` +
+      `<ul class="pk-kept pk-voices">${others.map(row).join("")}</ul></details>`;
+  html +=
+    `<div class="pk-voices-foot">` +
+    (v.people.length
+      ? `<button class="pk-btn pk-btn-del" type="button" data-delete-all="1">${esc(t("voices.delete_all"))}</button>`
+      : "") +
+    `<button class="pk-btn${v.on ? " pk-btn-ghost" : ""}" type="button" data-voices-on="${v.on ? 0 : 1}">${esc(t(v.on ? "voices.turn_off" : "voices.turn_on"))}</button>` +
+    `</div>`;
+  $("voices-body").innerHTML = html;
+  const field = $("voices-body").querySelector("[data-field]");
+  if (field) {
+    field.focus({ preventScroll: true });
+    field.select();
+  }
+}
+
+async function voicesDo(e) {
+  const b = e.target.closest("button");
+  if (!b || b.disabled) return;
+  try {
+    if (b.dataset.play) return playClip(b.dataset.play);
+    if (b.dataset.renameVoice) {
+      voicesRenaming =
+        voicesRenaming === b.dataset.renameVoice ? "" : b.dataset.renameVoice;
+      return renderVoices();
+    }
+    if (b.dataset.deleteVoice) {
+      const v = await voicesLoad(),
+        p = v && v.people.find((x) => x.id === b.dataset.deleteVoice);
+      if (!p) return;
+      // a named person asked about; an Other, a voice no one named, goes
+      if (p.name) {
+        const yes = await ask(
+          t("voices.delete_title", { name: p.name }),
+          t("voices.delete_text"),
+          t("manage.delete"),
+          b,
+        );
+        if (!yes) return;
+      }
+      if (clip && clip.id === p.id) stopClip();
+      await invoke("voice_delete", { person: p.id });
+      return renderVoices();
+    }
+    if (b.dataset.deleteAll) {
+      const yes = await ask(
+        t("voices.delete_all_title"),
+        t("voices.delete_all_text"),
+        t("voices.delete_all"),
+        b,
+      );
+      if (!yes) return;
+      stopClip();
+      await invoke("voices_delete_all");
+      for (const f of files) f.proposed = [];
+      const f = current();
+      if (f) spkRefresh(f);
+      return renderVoices();
+    }
+    if (b.dataset.voicesOn) {
+      voicesOn = b.dataset.voicesOn === "1";
+      await invoke("voices_on", { on: voicesOn });
+      return renderVoices();
+    }
+  } catch (err) {
+    toastErr(err);
+  }
+}
+
+async function playClip(id) {
+  if (clip && clip.id === id) {
+    stopClip();
+    return renderVoices();
+  }
+  stopClip();
+  try {
+    const path = await invoke("voice_audio", { person: id });
+    const src = isLinux()
+      ? await invoke("audio_url", { path })
+      : T.core.convertFileSrc(path);
+    const audio = new Audio(src);
+    clip = { id, audio };
+    audio.onended = () => {
+      if (clip && clip.audio === audio) {
+        clip = null;
+        renderVoices();
+      }
+    };
+    await audio.play();
+  } catch (e) {
+    clip = null;
+    toastErr(e);
+  }
+  renderVoices();
+}
+
+$("voices-body").onclick = voicesDo;
+$("voices-body").addEventListener(
+  "toggle",
+  (e) => {
+    if (e.target.matches(".pk-voices-others")) voicesOthers = e.target.open;
+  },
+  true,
+);
+$("voices-body").onkeydown = async (e) => {
+  const field = e.target.closest("[data-field]");
+  if (!field) return;
+  if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    voicesRenaming = "";
+    return renderVoices();
+  }
+  if (e.key !== "Enter") return;
+  e.preventDefault();
+  const name = field.value.trim();
+  voicesRenaming = "";
+  if (name)
+    await invoke("voice_rename", { person: field.dataset.field, name }).catch(
+      toastErr,
+    );
+  renderVoices();
+};
+$("voices-close").onclick = () => closeVoices();
+/* the keyboard stays in it, as in Manage models */
+$("voices").addEventListener("keydown", (e) => {
+  if (e.key !== "Tab") return;
+  e.preventDefault();
+  const all = [
+      ...$("voices").querySelectorAll("button:not([disabled]), summary, input"),
+    ].filter((el) => el.getClientRects().length),
+    i = all.indexOf(document.activeElement),
+    n = all.length;
+  all[i < 0 ? 0 : (i + (e.shiftKey ? n - 1 : 1)) % n].focus();
+});
+$("voices").addEventListener("click", (e) => {
+  if (e.target === $("voices")) closeVoices();
+});
+
 listen("finding", (e) => {
   const { recent, done, closed, open } = e.payload,
     f = files.find((x) => x.recentId === recent && x.finding);
@@ -4245,6 +4570,9 @@ function openWho(btn) {
     (u.s === 0
       ? ""
       : `<button class="pk-mi" type="button" role="menuitem" data-rename="1"><span>${esc(t("speakers.rename", { name: nameOf(f, u.s) }))}</span></button>`) +
+    ((f.proposed || []).includes(u.s)
+      ? `<button class="pk-mi" type="button" role="menuitem" data-not="1"><span>${esc(t("voices.not", { name: nameOf(f, u.s) }))}</span></button>`
+      : "") +
     `<button class="pk-mi" type="button" role="menuitem" data-new="1"${all.length >= SPEAKERS ? " disabled" : ""}><span>${esc(t("speakers.new"))}</span></button>`;
   openMenu(btn, true, html, "down who", (m) => {
     m.setAttribute("aria-label", t("speakers.who"));
@@ -4270,6 +4598,10 @@ function openWho(btn) {
         );
       }
       if (e.target.closest("[data-rename]")) renameIn($("menu"), f, u.s);
+      if (e.target.closest("[data-not]")) {
+        closeMenu();
+        voiceNot(f, u.s);
+      }
     };
   });
   const on = $("menu").querySelector('.pk-radio[aria-checked="true"]');
@@ -4314,7 +4646,12 @@ function renameIn(m, f, s) {
 function rename(f, s, v) {
   if (!v || v === nameOf(f, s)) return;
   const other = joinee(f, s, v);
-  if (!other) return edit(f, () => setName(f, s, v), "");
+  if (!other) {
+    // named by hand: no longer a proposal
+    f.proposed = (f.proposed || []).filter((x) => x !== s);
+    edit(f, () => setName(f, s, v), "");
+    return voicesAsk();
+  }
   edit(
     f,
     () => {
@@ -5197,6 +5534,7 @@ document.addEventListener("keydown", (e) => {
       closeAsk() ||
       closeMenu() ||
       closeManage() ||
+      closeVoices() ||
       closeSheet() ||
       closeAbout()
     )
@@ -5255,6 +5593,7 @@ document.addEventListener("mouseup", (e) => {
     closeAsk() ||
     closeMenu() ||
     closeManage() ||
+    closeVoices() ||
     closeSheet() ||
     closeAbout()
   )
@@ -5267,6 +5606,7 @@ listen("menu", (e) => {
   // a command from the menu bar while the window asks: Cancel, and on to it
   closeAsk();
   closeManage();
+  closeVoices();
   if (id === "add") chooseFiles();
   else if (id === "about") openAbout();
   else if (id === "find") openFind();
@@ -5308,6 +5648,7 @@ async function start() {
     "notices-close",
     "privacy-close",
     "manage-close",
+    "voices-close",
   ]) {
     $(id).innerHTML = ICON.x;
     $(id).title = keyTip(t("sheet.close"), t("key.esc"));
