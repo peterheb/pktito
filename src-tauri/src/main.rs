@@ -275,10 +275,12 @@ struct Offer {
 struct Status {
     /// The catalog model in use, by name.
     model: Option<String>,
-    /// The model to download by itself, a retired one's successor
-    /// (model::successor_wanted), which the window starts while no other
-    /// download is under way.
+    /// A retired model's successor, to offer (model::successor_wanted): the
+    /// window asks before downloading it, and the retired model transcribes
+    /// until it is here.
     upgrade: Option<&'static str>,
+    /// The person said Not now to upgrade: only Manage models offers it.
+    upgrade_declined: bool,
     /// The retired model whose successor took its place, until the window
     /// has said so (seen_replaced).
     replaced: Option<String>,
@@ -623,6 +625,8 @@ fn status(app: AppHandle, state: State<'_, AppState>) -> Result<Status, Problem>
     Ok(Status {
         ready: model::usable(&data, &s).is_some(),
         upgrade: model::successor_wanted(&data).map(|e| e.name),
+        upgrade_declined: model::successor_wanted(&data)
+            .is_some_and(|e| s.declined.as_deref() == Some(e.name)),
         replaced: s.replaced,
         // a retired model, until its successor takes its place, as the
         // successor: the window names the place, which is the successor's
@@ -675,6 +679,15 @@ fn seen_replaced(app: AppHandle) -> Result<(), Problem> {
     let data = data_dir(&app)?;
     let mut s = model::load_settings(&data);
     s.replaced = None;
+    Ok(model::save_settings(&data, &s)?)
+}
+
+/// Not now, to the successor the start screen offers (Status::upgrade).
+#[tauri::command]
+fn decline_upgrade(app: AppHandle, name: String) -> Result<(), Problem> {
+    let data = data_dir(&app)?;
+    let mut s = model::load_settings(&data);
+    s.declined = Some(name);
     Ok(model::save_settings(&data, &s)?)
 }
 
@@ -2859,6 +2872,7 @@ fn main() {
             status,
             set_prefs,
             seen_replaced,
+            decline_upgrade,
             npu_notice,
             credits,
             choose_model,

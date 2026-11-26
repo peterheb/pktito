@@ -415,9 +415,10 @@ async function refresh() {
 }
 
 /* A retired model's successor (st.upgrade: Parakeet Ultra in v3's place as
-   Multilingual, from 0.9.9) downloads by itself, while no other download is
-   under way, and the old model transcribes until it is here; then one line
-   says it took the place, once (Peter, 2026-11-23). */
+   Multilingual, from 0.9.9) is offered, never downloaded unasked: the old
+   model transcribes until the person chooses Download (Peter, 2026-11-26).
+   The start screen offers it until Not now; Manage models always does. Once
+   it is here, one line says it took the place, once. */
 function upgrade() {
   if (st.replaced) {
     const m = inUse();
@@ -425,8 +426,24 @@ function upgrade() {
     invoke("seen_replaced").catch(() => {});
     if (m) toast(t("models.replaced", { label: labelOf(m) }));
   }
-  const m = st.upgrade && st.catalog.find((x) => x.name === st.upgrade);
-  if (m && !dl) startDownload(m);
+  const m = upgradeOffer();
+  const show = !!m && !st.upgrade_declined && !(dl && dl.name === m.name);
+  $("upgrade").hidden = !show;
+  if (show)
+    $("upgrade-text").textContent = t("upgrade.text", {
+      label: labelOf(m),
+      mb: num(mb(m.bytes)),
+    });
+}
+const upgradeOffer = () =>
+  (st.upgrade && st.catalog.find((x) => x.name === st.upgrade)) || null;
+
+function getUpgrade() {
+  const m = upgradeOffer();
+  if (!m) return;
+  if (dl) return toast(t("upgrade.busy"), { err: true });
+  startDownload(m);
+  upgrade();
 }
 
 const current = () => files.find((f) => f.id === sel) || null;
@@ -668,6 +685,18 @@ function renderManage() {
     // the PC's NPU's, as Android offers its NPU's; Update, the catalog's
     // newer files for the edition that runs. Each only when asked for.
     if (m.faster || m.update) rows.push(offerRow(m));
+    // a retired model's successor, offered here even after Not now
+    if (
+      m.name === st.upgrade &&
+      !m.have &&
+      !m.partial &&
+      !(dl && dl.name === m.name)
+    )
+      rows.push(
+        `<li><div class="pk-kept-text"><span class="pk-ui" id="offer-upgrade">${esc(t("manage.better"))}</span>` +
+          `<small class="pk-small">${esc(t("upgrade.text", { label: labelOf(m), mb: num(mb(m.bytes)) }))}</small></div>` +
+          `<button class="pk-btn" type="button" data-upgrade="1" aria-describedby="offer-upgrade">${esc(t("manage.get"))}</button></li>`,
+      );
   }
   // the speaker model, in the same folder and the same total (Peter,
   // 2026-11-14), and what a download of it that stopped kept; one under way
@@ -867,8 +896,19 @@ $("manage-body").onclick = (e) => {
   if (g) getEncoder(g.dataset.encoder);
   if (e.target.closest("[data-encoder-cancel]"))
     invoke("cancel_download").catch(toastErr);
+  if (e.target.closest("[data-upgrade]")) {
+    getUpgrade();
+    renderManage();
+  }
 };
 $("manage-close").onclick = () => closeManage();
+$("upgrade-yes").onclick = () => getUpgrade();
+$("upgrade-no").onclick = () => {
+  const m = upgradeOffer();
+  st.upgrade_declined = true;
+  upgrade();
+  if (m) invoke("decline_upgrade", { name: m.name }).catch(toastErr);
+};
 $("manage").addEventListener("click", (e) => {
   if (e.target === $("manage")) closeManage();
 });

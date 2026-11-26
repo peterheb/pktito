@@ -108,6 +108,10 @@
   "manage.update": "Newer build",
   "manage.update_text": "A newer build of the {label} model\u00a0· {mb}\u00a0MB",
   "manage.update_get": "Update",
+  "manage.better": "Better model",
+  "upgrade.text": "A better {label} model: Parakeet Ultra, with fewer errors in 23 of its 25 languages\u00a0· {mb}\u00a0MB",
+  "upgrade.not_now": "Not now",
+  "upgrade.busy": "Wait for the download under way to finish",
 
   "choose.not_downloaded": "Not downloaded yet",
   "model_file.newer": "Needs a newer version of pktito",

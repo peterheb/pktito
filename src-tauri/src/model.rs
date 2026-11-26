@@ -343,10 +343,11 @@ pub fn in_use(dir: &Path, name: &str) -> Option<&'static Entry> {
     Some(if have_any(dir, by) { by } else { &r.entry })
 }
 
-/// The successor to download, by itself, where the model settings name is a
-/// retired one: the window offers the successor in its place. A retired
-/// model that is only here, which pktito-cli may have downloaded by name, is
-/// left alone.
+/// The successor to offer where the model settings name is a retired one:
+/// the retired model transcribes until the person downloads the successor,
+/// which is never downloaded unasked (Peter, 2026-11-26). A retired model
+/// that is only here, which pktito-cli may have downloaded by name, is left
+/// alone.
 pub fn successor_wanted(data: &Path) -> Option<&'static Entry> {
     let s = load_settings(data);
     let by = entry(retired(s.model.as_deref()?)?.by)?;
@@ -728,6 +729,9 @@ pub struct Settings {
     /// A retired model that settings named, until the window has said its
     /// successor took its place (retire).
     pub replaced: Option<String>,
+    /// A retired model's successor the person said Not now to: the window
+    /// stops offering it on the start screen, and Manage models still does.
+    pub declined: Option<String>,
     pub prefs: Prefs,
     pub window: Option<[f64; 2]>,
 }

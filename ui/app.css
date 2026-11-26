@@ -523,6 +523,29 @@ html[data-chrome="win"] .pk-head {
   align-self: center;
 }
 
+/* a retired model's successor, offered under the drop box */
+.pk-upgrade {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--sunk);
+}
+.pk-upgrade[hidden] {
+  display: none;
+}
+.pk-upgrade p {
+  margin: 0;
+  flex: 1 1 16em;
+}
+.pk-upgrade-acts {
+  display: flex;
+  gap: 8px;
+}
+
 /* the model choice */
 .pk-choices {
   border: 0;
