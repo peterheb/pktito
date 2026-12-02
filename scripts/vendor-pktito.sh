@@ -1,6 +1,6 @@
 #!/bin/sh
-# Copy pktito's library sources (the C engine and its NPU encoders, no CLI,
-# no tools) into vendor/pktito, with models.json, the catalog of model files
+# Copy pktito's library sources (the C engine and its NPU and GPU encoders,
+# no CLI, no tools) into vendor/pktito, with models.json, the catalog of model files
 # that build.rs makes the app's editions from, and tests/editions.tsv, what
 # each known device runs, which the app's tests hold editions.rs to, with
 # tests/editions-rules.json and .tsv, the made-up catalog that holds the
@@ -24,7 +24,7 @@ fi
 src=$(cd "$src" && pwd)
 dst="$here/${2:-vendor/pktito}"
 rm -rf "$dst"
-mkdir -p "$dst/core" "$dst/backend" "$dst/npu" "$dst/tests"
+mkdir -p "$dst/core" "$dst/backend" "$dst/npu" "$dst/gpu" "$dst/tests"
 cp "$src"/core/*.c "$src"/core/*.h "$dst/core/"
 # pktito-c's own, not the library's: its command line, and its reading of
 # models.json (the app's is editions.rs)
@@ -33,6 +33,10 @@ rm -f "$dst/core/cli.c" "$dst/core/catalog.c" "$dst/core/editions.c" "$dst/core/
 # Snapdragon's NPU (qnn.c, through QNN), which build.rs compiles only where
 # each runs
 cp "$src"/npu/*.h "$src"/npu/*.c "$src"/npu/*.m "$dst/npu/"
+# the encoders on a GPU through Vulkan (vk_*.c, with their shaders compiled
+# into shaders_spv.h), which build.rs compiles for Linux and Windows; gpu.c,
+# what core/ calls, is in every build and says "no GPU" in the others
+cp "$src"/gpu/*.h "$src"/gpu/*.c "$dst/gpu/"
 cp "$src/backend/kernels.h" "$src/backend/kernels.c" "$dst/backend/"
 for b in "$src"/backend/*/; do
   name=$(basename "$b")
@@ -43,6 +47,6 @@ cp "$src/models.json" "$dst/models.json"
 cp "$src/tests/editions.tsv" "$src/tests/editions-rules.json" "$src/tests/editions-rules.tsv" "$dst/tests/"
 cp "$src/LICENSE" "$dst/LICENSE"
 commit=$(git -C "$src" rev-parse --short HEAD 2>/dev/null || echo unknown)
-dirty=$(git -C "$src" status --porcelain -- core backend npu models.json tests/editions.tsv tests/editions-rules.json tests/editions-rules.tsv 2>/dev/null | head -1)
+dirty=$(git -C "$src" status --porcelain -- core backend npu gpu models.json tests/editions.tsv tests/editions-rules.json tests/editions-rules.tsv 2>/dev/null | head -1)
 printf 'pktito %s%s, copied %s from %s\n' "$commit" "${dirty:+ (with uncommitted changes)}" "$(date -u +%Y-%m-%d)" "$src" > "$dst/VENDORED"
 echo "vendored pktito $commit into ${2:-vendor/pktito}"

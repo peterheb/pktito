@@ -617,6 +617,15 @@ fn credits() -> &'static str {
     model::CREDITS
 }
 
+/// This machine's GPU as pktito found it (pktito::gpu), for About, which
+/// asks when it first opens: not part of status, since the first answer in
+/// a run of the app is pktito's probe, which opens Vulkan and may time the
+/// GPU against the CPU. Off the window's thread for that.
+#[tauri::command]
+async fn gpu() -> Option<pktito::Gpu> {
+    tauri::async_runtime::spawn_blocking(pktito::gpu).await.ok()
+}
+
 /// Qualcomm's notice files for the open-source code in the NPU's libraries,
 /// where they are beside the exe (scripts/qnn-windows.ps1): the SDK's
 /// version, then each file's name and text, for About's licenses. None in
@@ -2687,6 +2696,7 @@ fn main() {
             set_prefs,
             seen_replaced,
             npu_notice,
+            gpu,
             credits,
             choose_model,
             download_model,

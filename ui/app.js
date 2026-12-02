@@ -4881,22 +4881,51 @@ function fitStage() {
 }
 new ResizeObserver(fitStage).observe($("about"));
 
+// pktito's answer about this machine's GPU (the gpu command): undefined until asked, null until
+// it comes
+let gpu;
+
+// About's version line: the engine's code for this processor by its name, all of
+// "neon-dp (ARMv8.2: SDOT)" in the tooltip; ", ANE" on a Mac whose Neural Engine runs the encoder,
+// as Android adds its NPU (PKT-39); ", Vulkan" where a GPU runs the transcription's encoder, with
+// the GPU by its name, its driver and its shaders' arithmetic in the tooltip. A GPU that runs the
+// speakers' model alone (one sharing the CPU's memory may) is in the tooltip and not on the line
+function aboutVersion() {
+  const on = gpu?.status === "active";
+  $("about-version").textContent = t(
+    st.store ? "about.version_store" : "about.version",
+    {
+      version: st.version,
+      backend:
+        st.backend.split(" (")[0] +
+        (st.neural ? ", ANE" : "") +
+        (on && gpu.asr ? ", Vulkan" : ""),
+    },
+  );
+  $("about-version").title = on
+    ? `${st.backend}\n${gpu.device} (${gpu.driver}): ${gpu.tier}`
+    : st.backend;
+}
+
 async function openAbout() {
   if (!st || about) return;
   closeMenu();
   pausePlayback();
   aboutFrom = document.activeElement;
   about = true;
-  // the engine's code for this processor by its name; all of "neon-dp (ARMv8.2: SDOT)" in the tooltip;
-  // ", ANE" on a Mac whose Neural Engine runs the encoder, as Android adds its NPU (PKT-39)
-  $("about-version").textContent = t(
-    st.store ? "about.version_store" : "about.version",
-    {
-      version: st.version,
-      backend: st.backend.split(" (")[0] + (st.neural ? ", ANE" : ""),
-    },
-  );
-  $("about-version").title = st.backend;
+  aboutVersion();
+  // pktito's probe of this machine's GPU, asked the first time About opens: its first answer in a
+  // run of the app can take a moment (it opens Vulkan, and times a GPU it has no record of), so
+  // the line is drawn without it and again when it comes. The Mac's build has no GPU path
+  if (gpu === undefined && st.platform !== "macos") {
+    gpu = null;
+    invoke("gpu")
+      .then((g) => {
+        gpu = g;
+        if (about) aboutVersion();
+      })
+      .catch(() => {});
+  }
   document.body.classList.add("is-about");
   $("about").hidden = false;
   $("about-back").focus({ preventScroll: true });

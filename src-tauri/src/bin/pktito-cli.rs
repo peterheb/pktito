@@ -30,8 +30,8 @@ PATH is a file or a folder of them.
       --diarizer FILE the diarizer's .pkf for --speakers (and says it)
   -o, --output PATH   write to PATH; with several files, into folder PATH
   -t, --threads N     threads (default: one per core)
-      --cpu           on a Mac, the CPU instead of the Neural Engine; with
-                      download, the model for any CPU
+      --cpu           the CPU alone: not a Mac's Neural Engine, nor a GPU on
+                      Linux and Windows; with download, the model for any CPU
       --to DIR        with download, into DIR, apart from the app's models
                       (which the app may delete: AliceBench keeps its own)
   -q, --quiet         no progress
@@ -67,7 +67,8 @@ struct Opts {
     output: Option<PathBuf>,
     threads: i32,
     quiet: bool,
-    /// the encoder on the CPU even where the Neural Engine's is here
+    /// the encoder on the CPU even where the Neural Engine's is here, or a
+    /// GPU that pktito would run it on
     cpu: bool,
     /// bench's references, a folder of NAME.txt
     reference: Option<PathBuf>,
@@ -170,7 +171,11 @@ fn transcribe_all(o: &Opts) -> Result<i32, String> {
     let diarizer = match o.speakers {
         true => {
             let d = pktito::Model::load(&diarizer_path(o.diarizer.as_deref())?)?;
-            let diar = pktito::Diar::new(&d, o.threads)?;
+            let mut diar = pktito::Diar::new(&d, o.threads)?;
+            // --cpu is the speakers' model on the CPU too
+            if o.cpu {
+                diar.set_gpu(pktito::GpuMode::Cpu);
+            }
             Some((d, diar))
         }
         false => None,
@@ -582,14 +587,23 @@ fn encoder(
     }
 }
 
+/// Elsewhere the CPU's, or on Linux and Windows a GPU's through Vulkan where
+/// pktito's probe of this machine finds it faster (pktito's gpu/CLIMB.md)
+/// and --cpu doesn't say otherwise. The GPU's encoder is opened here, not at
+/// the first audio, so that bench says "GPU" only where it runs, and times
+/// the transcription without the model's weights going to the GPU.
 #[cfg(not(target_os = "macos"))]
 fn encoder(
-    _asr: &mut pktito::Asr,
+    asr: &mut pktito::Asr,
     _model: &pktito::Model,
     _path: &Path,
-    _o: &Opts,
+    o: &Opts,
 ) -> Result<&'static str, String> {
-    Ok("CPU")
+    if o.cpu {
+        asr.set_gpu(pktito::GpuMode::Cpu);
+        return Ok("CPU");
+    }
+    Ok(if asr.gpu_open().0 { "GPU" } else { "CPU" })
 }
 
 /// Seconds as h:mm:ss, or m:ss under an hour

@@ -387,6 +387,120 @@ pub fn compiler() -> String {
         .into_owned()
 }
 
+// pktito's gpu/: the encoders on a GPU (Vulkan, where build.rs builds it:
+// Linux and Windows), and what every build answers about one. pk_gpu_info,
+// field for field.
+#[repr(C)]
+struct RawGpu {
+    status: c_int,
+    api: [c_char; 16],
+    device: [c_char; 128],
+    driver: [c_char; 64],
+    tier: [c_char; 64],
+    reason: [c_char; 160],
+    gpu_gmac: f64,
+    cpu_gmac: f64,
+    exact: c_int,
+    asr: c_int,
+    diar: c_int,
+}
+
+extern "C" {
+    fn pk_gpu_describe(out: *mut RawGpu);
+    fn pk_asr_set_gpu(a: *mut RawAsr, mode: c_int) -> c_int;
+    fn pk_asr_gpu(a: *const RawAsr, out: *mut RawGpu) -> c_int;
+    fn pk_asr_gpu_open(a: *mut RawAsr, out: *mut RawGpu) -> c_int;
+    fn pk_diar_set_gpu(d: *mut RawDiar, mode: c_int) -> c_int;
+    fn pk_diar_gpu(d: *const RawDiar, out: *mut RawGpu) -> c_int;
+    fn pk_diar_gpu_open(d: *mut RawDiar, out: *mut RawGpu) -> c_int;
+}
+
+/// Where a transcriber's or a diarizer's encoder is to run (pk_asr_set_gpu's
+/// mode): on the CPU, whose transcript is the reference's bits; wherever
+/// pktito's probe of this machine finds faster, as one is made; or on the
+/// GPU whatever the probe timed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GpuMode {
+    Cpu = 0,
+    Auto = 1,
+    Gpu = 2,
+}
+
+/// What pktito found of this machine's GPU (pk_gpu_status).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GpuStatus {
+    /// a build without a GPU path (the Mac's, a phone's), or one told the CPU
+    Off,
+    /// no GPU, or no Vulkan, here
+    None,
+    /// a GPU the CPU is kept over: no faster, or without the memory
+    Rejected,
+    /// the GPU runs it
+    Active,
+}
+
+/// A GPU as pktito describes it (pk_gpu_info): the machine's from gpu(), a
+/// transcriber's or a diarizer's own from theirs.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Gpu {
+    pub status: GpuStatus,
+    /// "vulkan", or nothing
+    pub api: String,
+    /// e.g. "NVIDIA GeForce RTX 5090"
+    pub device: String,
+    /// e.g. "Vulkan 1.4.351 (discrete)"
+    pub driver: String,
+    /// the arithmetic its shaders run, e.g. "tier2-q8 (dot4x8)"
+    pub tier: String,
+    /// pktito's sentence for why, in English: for a log, not a window
+    pub reason: String,
+    /// of the machine's: a transcriber left to choose runs on it, and a
+    /// diarizer does. A GPU that shares the CPU's memory may run the
+    /// diarizer alone (pktito's gpu/CLIMB.md)
+    pub asr: bool,
+    pub diar: bool,
+}
+
+impl Gpu {
+    fn of(g: &RawGpu) -> Gpu {
+        let text = |c: &[c_char]| {
+            let b: Vec<u8> = c
+                .iter()
+                .take_while(|&&c| c != 0)
+                .map(|&c| c as u8)
+                .collect();
+            String::from_utf8_lossy(&b).into_owned()
+        };
+        Gpu {
+            status: match g.status {
+                1 => GpuStatus::None,
+                2 => GpuStatus::Rejected,
+                3 => GpuStatus::Active,
+                _ => GpuStatus::Off,
+            },
+            api: text(&g.api),
+            device: text(&g.device),
+            driver: text(&g.driver),
+            tier: text(&g.tier),
+            reason: text(&g.reason),
+            asr: g.asr != 0,
+            diar: g.diar != 0,
+        }
+    }
+}
+
+/// This machine's GPU (pk_gpu_describe), with no model loaded. The first
+/// call in a process runs pktito's probe, which the first model would have
+/// run: it opens Vulkan and, for a GPU it has no record of, times it against
+/// the CPU (0.35 to 0.39 s on a GB10 for the whole of `pktito-c info`,
+/// 2026-12-02), so not on a thread that draws a window.
+pub fn gpu() -> Gpu {
+    let mut g: RawGpu = unsafe { std::mem::zeroed() };
+    unsafe { pk_gpu_describe(&mut g) };
+    Gpu::of(&g)
+}
+
 /// A loaded .pkf: read-only, shareable across threads.
 pub struct Model {
     raw: *mut RawModel,
@@ -705,6 +819,30 @@ impl Asr {
     pub fn threads(&self) -> i32 {
         unsafe { pk_asr_threads(self.raw) }
     }
+
+    /// Where its encoder is to run (pk_asr_set_gpu). As one is made it is
+    /// GpuMode::Auto, or what PKTITO_GPU in the environment says.
+    pub fn set_gpu(&mut self, mode: GpuMode) {
+        unsafe { pk_asr_set_gpu(self.raw, mode as c_int) };
+    }
+
+    /// Whether its encoder runs on the GPU, and the GPU as it is for this
+    /// transcriber (pk_asr_gpu). Before it has heard anything that is the
+    /// machine's; gpu_open's is its own from the start.
+    pub fn gpu(&self) -> (bool, Gpu) {
+        let mut g: RawGpu = unsafe { std::mem::zeroed() };
+        let on = unsafe { pk_asr_gpu(self.raw, &mut g) } != 0;
+        (on, Gpu::of(&g))
+    }
+
+    /// The same, its GPU encoder opened now and not at the first audio
+    /// (pk_asr_gpu_open): the model's weights go to the GPU, and a GPU
+    /// without the memory for them is found out here.
+    pub fn gpu_open(&mut self) -> (bool, Gpu) {
+        let mut g: RawGpu = unsafe { std::mem::zeroed() };
+        let on = unsafe { pk_asr_gpu_open(self.raw, &mut g) } != 0;
+        (on, Gpu::of(&g))
+    }
 }
 
 impl Drop for Asr {
@@ -742,6 +880,26 @@ impl Diar {
     /// between every core and all but the slowest kind run.
     pub fn settled(&self) -> bool {
         unsafe { pk_diar_settled(self.raw) != 0 }
+    }
+
+    /// Where it is to run (pk_diar_set_gpu), as Asr::set_gpu.
+    pub fn set_gpu(&mut self, mode: GpuMode) {
+        unsafe { pk_diar_set_gpu(self.raw, mode as c_int) };
+    }
+
+    /// Whether it runs on the GPU, and the GPU as it is for this diarizer
+    /// (pk_diar_gpu), as Asr::gpu.
+    pub fn gpu(&self) -> (bool, Gpu) {
+        let mut g: RawGpu = unsafe { std::mem::zeroed() };
+        let on = unsafe { pk_diar_gpu(self.raw, &mut g) } != 0;
+        (on, Gpu::of(&g))
+    }
+
+    /// The same, opened now (pk_diar_gpu_open), as Asr::gpu_open.
+    pub fn gpu_open(&mut self) -> (bool, Gpu) {
+        let mut g: RawGpu = unsafe { std::mem::zeroed() };
+        let on = unsafe { pk_diar_gpu_open(self.raw, &mut g) } != 0;
+        (on, Gpu::of(&g))
     }
 
     /// threads 0: one a core.

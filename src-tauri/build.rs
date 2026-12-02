@@ -439,7 +439,9 @@ fn base(os: &str, root: &Path) -> cc::Build {
         .include(root.join("backend"))
         // the NPU encoders' headers, which core/asr.c and core/encoder.c
         // include in every build, as the Makefile's -Inpu
-        .include(root.join("npu"));
+        .include(root.join("npu"))
+        // and the GPU encoders' (gpu/gpu.h), which core/ calls in every build
+        .include(root.join("gpu"));
     match os {
         "macos" | "ios" => {
             b.define("_DARWIN_C_SOURCE", None).define("PK_ANE", None);
@@ -613,7 +615,23 @@ fn main() {
         core.file(root.join("core").join(f));
     }
     core.file(root.join("backend/ref/kernels.c"))
-        .file(root.join("backend/kernels.c"));
+        .file(root.join("backend/kernels.c"))
+        // what core/ calls for a GPU: the Vulkan encoders where they are
+        // built, "no GPU" elsewhere
+        .file(root.join("gpu/gpu.c"));
+    // The encoders on a GPU through Vulkan, where pktito's Makefile builds
+    // them (VULKAN=1): Linux and Windows, not the Mac, iOS or Android. No
+    // Vulkan SDK to build with (gpu/vk_min.h), and none to run: the
+    // system's loader is opened when a model first asks (dlopen of
+    // libvulkan.so.1, LoadLibraryA of vulkan-1.dll), and a machine without
+    // one, or with a GPU its probe finds no faster than the CPU, runs as it
+    // did. Their shaders are compiled in (gpu/shaders_spv.h)
+    if os == "linux" || os == "windows" {
+        for f in ["vk_device.c", "vk_parakeet.c", "vk_diar.c"] {
+            core.file(root.join("gpu").join(f));
+        }
+        core.define("PK_VULKAN", None);
+    }
     if let Some(sdk) = &qnn {
         core.file(root.join("npu/qnn.c"))
             .define("PK_QNN", None)
@@ -677,7 +695,10 @@ fn main() {
     if os == "macos" {
         link_clang_runtime();
     }
-    if qnn.is_some() && os == "android" {
+    // dlopen, for QNN's libraries on Android and Vulkan's loader on Linux
+    // (in libc itself from glibc 2.34, the oldest the app runs on, where
+    // libdl is an empty library kept for this)
+    if (qnn.is_some() && os == "android") || os == "linux" {
         println!("cargo:rustc-link-lib=dl");
     }
     // the engine's pool runs on pthreads, which Rust's std brings along on
