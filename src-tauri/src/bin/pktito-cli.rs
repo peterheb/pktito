@@ -30,13 +30,19 @@ PATH is a file or a folder of them.
       --diarizer FILE the diarizer's .pkf for --speakers (and says it)
   -o, --output PATH   write to PATH; with several files, into folder PATH
   -t, --threads N     threads (default: one per core)
-      --cpu           the CPU alone: not a Mac's Neural Engine, nor a GPU on
-                      Linux and Windows; with download, the model for any CPU
+      --cpu, --gpu, --npu
+                      where the encoder runs, and nowhere else: pktito-cli
+                      says why and stops where it cannot. Without one it
+                      chooses, as the app does
+                        --cpu  the CPU: the same transcript on every computer
+                               (with download, the model for any CPU)
+                        --gpu  a GPU, through Vulkan (Linux and Windows)
+                        --npu  a Mac's Neural Engine
       --to DIR        with download, into DIR, apart from the app's models
                       (which the app may delete: AliceBench keeps its own)
   -q, --quiet         no progress
 
-bench takes -m, -t, -q, --cpu and:
+bench takes -m, -t, -q, --cpu, --gpu, --npu and:
       --json          results as JSON, with each transcript's SHA-256
       --ref DIR       score each against DIR/NAME.txt (word error rate and
                       character edits)
@@ -67,9 +73,12 @@ struct Opts {
     output: Option<PathBuf>,
     threads: i32,
     quiet: bool,
-    /// the encoder on the CPU even where the Neural Engine's is here, or a
-    /// GPU that pktito would run it on
+    /// where the encoder runs, said: the CPU even where the Neural Engine's
+    /// encoder is here or a GPU that pktito would run it on, a GPU, or the
+    /// NPU. One at most, and it is that or pktito-cli stops with the reason
     cpu: bool,
+    gpu: bool,
+    npu: bool,
     /// bench's references, a folder of NAME.txt
     reference: Option<PathBuf>,
     /// who said what, with the diarizer at diarizer or the app's
@@ -114,6 +123,8 @@ fn run(args: &[String]) -> Result<i32, String> {
         threads: transcribe::threads_wanted(),
         quiet: false,
         cpu: false,
+        gpu: false,
+        npu: false,
         reference: None,
         speakers: false,
         diarizer: None,
@@ -139,11 +150,16 @@ fn run(args: &[String]) -> Result<i32, String> {
             }
             "-q" | "--quiet" => o.quiet = true,
             "--cpu" => o.cpu = true,
+            "--gpu" => o.gpu = true,
+            "--npu" => o.npu = true,
             "--ref" if bench => o.reference = Some(PathBuf::from(value(a)?)),
             "-" => return Err("reads files, not standard input".into()),
             f if f.starts_with('-') => return Err(format!("no option {f}\n{USAGE}")),
             f => o.files.push(f.into()),
         }
+    }
+    if [o.cpu, o.gpu, o.npu].iter().filter(|&&d| d).count() > 1 {
+        return Err("one of --cpu, --gpu and --npu".into());
     }
     if !format::FORMATS.contains(&o.ext.as_str()) {
         return Err(format!("no format {}: txt, md, srt, vtt or json", o.ext));
@@ -172,9 +188,20 @@ fn transcribe_all(o: &Opts) -> Result<i32, String> {
         true => {
             let d = pktito::Model::load(&diarizer_path(o.diarizer.as_deref())?)?;
             let mut diar = pktito::Diar::new(&d, o.threads)?;
-            // --cpu is the speakers' model on the CPU too
-            if o.cpu {
+            // a device said is the speakers' model's too: the CPU with
+            // --cpu, and with --npu, where it has no encoder; a GPU with
+            // --gpu, or nothing
+            if o.cpu || o.npu {
                 diar.set_gpu(pktito::GpuMode::Cpu);
+            } else if o.gpu {
+                diar.set_gpu(pktito::GpuMode::Gpu);
+                let (on, g) = diar.gpu_open();
+                if !on {
+                    return Err(format!(
+                        "--gpu: no GPU runs the speakers' model here: {}",
+                        g.reason
+                    ));
+                }
             }
             Some((d, diar))
         }
@@ -528,8 +555,21 @@ fn encoder(
     path: &Path,
     o: &Opts,
 ) -> Result<&'static str, String> {
+    if o.gpu {
+        return on_gpu(asr);
+    }
     let whole = model.has_encoder();
-    let cpu_or = |why: String| if whole { Ok("CPU") } else { Err(why) };
+    // the CPU where the model has its encoder, unless --npu said the
+    // Neural Engine or nothing
+    let cpu_or = |why: String| {
+        if o.npu {
+            Err(format!("--npu: {why}"))
+        } else if whole {
+            Ok("CPU")
+        } else {
+            Err(why)
+        }
+    };
     // the catalog model's file, whole or slim, in the app's models or any
     // other folder (download --to): its encoder is the one beside it
     let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
@@ -577,7 +617,7 @@ fn encoder(
         Err(why) => {
             // the model's own encoder again
             let _ = asr.use_ane(None);
-            if whole {
+            if whole && !o.npu {
                 eprintln!("pktito-cli: the Neural Engine can't run the encoder here ({why}); using the CPU");
             }
             cpu_or(format!(
@@ -603,7 +643,24 @@ fn encoder(
         asr.set_gpu(pktito::GpuMode::Cpu);
         return Ok("CPU");
     }
+    if o.gpu {
+        return on_gpu(asr);
+    }
+    if o.npu {
+        return Err("--npu: pktito-cli runs no NPU's encoder on this system".into());
+    }
     Ok(if asr.gpu_open().0 { "GPU" } else { "CPU" })
+}
+
+/// --gpu: the encoder on a GPU, or the reason there is none to run it.
+fn on_gpu(asr: &mut pktito::Asr) -> Result<&'static str, String> {
+    asr.set_gpu(pktito::GpuMode::Gpu);
+    let (on, g) = asr.gpu_open();
+    if on {
+        Ok("GPU")
+    } else {
+        Err(format!("--gpu: no GPU runs the encoder here: {}", g.reason))
+    }
 }
 
 /// Seconds as h:mm:ss, or m:ss under an hour
