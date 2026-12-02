@@ -597,10 +597,12 @@ fn run_with<X: Recording>(
             model,
             c.toks,
             spk.as_deref(),
-            c.start as f64 / rate,
-            c.at_frame,
-            c.end as f64 / rate,
-            end,
+            Place {
+                offset: c.start as f64 / rate,
+                base: c.at_frame,
+                stop: c.end as f64 / rate,
+                done: end,
+            },
             &mut open,
         );
         // its words: those it ended in sentences and those it left open,
@@ -657,10 +659,12 @@ fn run_with<X: Recording>(
                 model,
                 c.toks,
                 spk.as_deref(),
-                c.start as f64 / rate,
-                c.at_frame,
-                c.end as f64 / rate,
-                c.last,
+                Place {
+                    offset: c.start as f64 / rate,
+                    base: c.at_frame,
+                    stop: c.end as f64 / rate,
+                    done: c.last,
+                },
                 &mut open,
             );
             let words = (s.iter().map(|s| s.words.len()).sum::<usize>() + open.words(model))
@@ -1026,22 +1030,33 @@ fn segment(
     }
 }
 
-/// A chunk's tokens as sentences, after the tokens open before it
-/// (pk_sentences): spk, each token's speaker, with speakers, a change of
-/// which ends a sentence too; the chunk starting offset seconds and base
-/// frames into the recording, and ending stop seconds into it; done,
-/// whether they end the recording. The
-/// tokens after the last sentence are left open, for the next chunk.
-fn sentences(
-    model: &Model,
-    toks: &[Tok],
-    spk: Option<&[i32]>,
+/// Where a chunk lies in its recording: starting offset seconds and base
+/// frames into it (pk_chunk_out.at_frame), ending stop seconds into it;
+/// done, whether it is the recording's last.
+struct Place {
     offset: f64,
     base: i32,
     stop: f64,
     done: bool,
+}
+
+/// A chunk's tokens as sentences, after the tokens open before it
+/// (pk_sentences): spk, each token's speaker, with speakers, a change of
+/// which ends a sentence too; at, where the chunk lies in the recording.
+/// The tokens after the last sentence are left open, for the next chunk.
+fn sentences(
+    model: &Model,
+    toks: &[Tok],
+    spk: Option<&[i32]>,
+    at: Place,
     open: &mut Open,
 ) -> Vec<Segment> {
+    let Place {
+        offset,
+        base,
+        stop,
+        done,
+    } = at;
     open.ends.extend(word_ends(model, toks, offset, stop));
     // the chunk's frames from the recording's start, as pk_sentences counts
     // them: plus its start in whole frames (base, pk_chunk_out.at_frame)

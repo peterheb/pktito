@@ -1190,6 +1190,11 @@ pub fn speaker_segments(diarizer: &Model, rows: &[f32]) -> Vec<SpkSeg> {
     out
 }
 
+/// A recording's reading that failed, or was cancelled: what Growing's
+/// wait and slice say in place of samples.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Failed;
+
 /// A recording still being read (LIB-8): the 16 kHz mono samples a decoder
 /// appends (push) as it gets to them, which a transcription reads from
 /// several threads while it goes (pk_audio's read and wait), and its length
@@ -1353,14 +1358,14 @@ impl Growing {
 
     /// pk_audio's wait: once [0, want) is there, how many samples are;
     /// at the end, the length, less than want; Err where it failed.
-    pub fn wait(&self, want: usize) -> Result<usize, ()> {
+    pub fn wait(&self, want: usize) -> Result<usize, Failed> {
         let mut g = self.lock();
         loop {
             if g.len >= want || g.end == Some(true) {
                 return Ok(g.len);
             }
             if g.end == Some(false) {
-                return Err(());
+                return Err(Failed);
             }
             g.wanted = g.wanted.min(want);
             g = self.more.wait(g).unwrap_or_else(|e| e.into_inner());
@@ -1380,7 +1385,7 @@ impl Growing {
 
     /// Samples [from, to) once they are there (waiting for them), or as
     /// many as the recording has; Err where it failed.
-    pub fn slice(&self, from: usize, to: usize) -> Result<Vec<f32>, ()> {
+    pub fn slice(&self, from: usize, to: usize) -> Result<Vec<f32>, Failed> {
         let n = self.wait(to)?;
         let (from, to) = (from.min(n), to.min(n));
         let mut out = vec![0.0; to - from];
