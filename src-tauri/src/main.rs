@@ -1551,7 +1551,7 @@ fn open_recent(app: AppHandle, id: String) -> Result<Opened, Problem> {
 fn audio_url(app: AppHandle, state: State<'_, AppState>, path: String) -> Result<String, Problem> {
     let p = PathBuf::from(&path);
     let dir = audio_dir(&app)?;
-    if p.parent() != Some(dir.as_path()) || p.extension().map_or(true, |e| e != "wav") {
+    if p.parent() != Some(dir.as_path()) || p.extension().is_none_or(|e| e != "wav") {
         return Err(Problem::new("play.cant"));
     }
     let missing = gstreamer_missing();
@@ -1970,7 +1970,7 @@ fn window_menu(window: tauri::WebviewWindow, at_cursor: bool) {
         const TPM_RETURNCMD: u32 = 0x100;
         const WM_SYSCOMMAND: u32 = 0x0112;
         let Ok(hwnd) = window.hwnd() else { return };
-        let h = hwnd.0 as *mut c_void;
+        let h = hwnd.0;
         let mut menu = GetSystemMenu(h, 0);
         let own = menu.is_null();
         if own {
@@ -2488,7 +2488,7 @@ fn big_icon(window: &tauri::WebviewWindow) {
             LR_SHARED,
         );
         if !icon.is_null() {
-            SendMessageW(hwnd.0 as *mut c_void, WM_SETICON, ICON_BIG, icon as isize);
+            SendMessageW(hwnd.0, WM_SETICON, ICON_BIG, icon as isize);
         }
     }
 }
