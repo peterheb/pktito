@@ -4889,7 +4889,11 @@ let gpu;
 // "neon-dp (ARMv8.2: SDOT)" in the tooltip; ", ANE" on a Mac whose Neural Engine runs the encoder,
 // as Android adds its NPU (PKT-39); ", Vulkan" where a GPU runs the transcription's encoder, with
 // the GPU by its name, its driver and its shaders' arithmetic in the tooltip. A GPU that runs the
-// speakers' model alone (one sharing the CPU's memory may) is in the tooltip and not on the line
+// speakers' model alone (one sharing the CPU's memory may) is in the tooltip and not on the line.
+// The arithmetic in words, not pktito's tier: "tier1-w8a16 (coop_matrix)" told nobody outside
+// gpu/CLIMB.md what the GPU does, and its Vulkan version doesn't say either (a 1.3 driver may have
+// tier 2 or not; tier 1 is an extension in 1.4 too)
+const GPU_TIER = /^tier([123])-/;
 function aboutVersion() {
   const on = gpu?.status === "active";
   $("about-version").textContent = t(
@@ -4902,8 +4906,9 @@ function aboutVersion() {
         (on && gpu.asr ? ", Vulkan" : ""),
     },
   );
+  const tier = on && GPU_TIER.exec(gpu.tier);
   $("about-version").title = on
-    ? `${st.backend}\n${gpu.device} (${gpu.driver}): ${gpu.tier}`
+    ? `${st.backend}\n${gpu.device} (${gpu.driver}): ${tier ? t(`about.gpu_tier${tier[1]}`) : gpu.tier}`
     : st.backend;
 }
 
