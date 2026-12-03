@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 
 const CORE: &[&str] = &[
     "model.c",
+    "env.c",
     "os.c",
     "pool.c",
     "mel.c",

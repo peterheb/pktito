@@ -178,17 +178,21 @@ that the two write the same bytes.
 ```sh
 pktito-cli talk.mp4                      # the transcript, on the terminal
 pktito-cli --srt *.mp4                   # subtitles beside each file
-pktito-cli -m multilingual -f json -o out interview.m4a
+pktito-cli -m multilingual --json -o out interview.m4a
 pktito-cli models                        # which are here, which is in use
 pktito-cli download parakeet-tdt-0.6b-v3
 pktito-cli download nemotron-3-diarization   # the speaker model, for --speakers
 ```
 
 `-m` takes a model's name, its label (`english`, `multilingual`) or a
-`.pkf` file; `--times` puts each sentence's time before it in `.txt` and
+`.pkf` file; `--txt`, `--md`, `--srt`, `--vtt` and `--json` are the formats;
+`--cpu`, `--gpu` and `--npu` say where the model's encoder runs, as pktito-c's
+do (that device, or pktito-cli says why and stops); `--times` puts each sentence's time before it in `.txt` and
 `.md`; `-o` names the file, or for several files the folder, and nothing is
 written over. A model downloaded from here is the app's too, and the one it
-uses if it had none. Progress goes to stderr when that is a terminal. The
+uses if it had none. Progress goes to stderr when that is a terminal. It
+ends 0, or 1 where a run failed, or 2 where the command line cannot be acted
+on. The
 bundles carry it beside the window's program (`src-tauri/src/bin`), and on
 the PATH: the Linux package in `/usr/bin`; on Windows the installer adds its
 folder to the user's PATH, and the uninstaller takes it out

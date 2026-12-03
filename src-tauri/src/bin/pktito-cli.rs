@@ -20,11 +20,12 @@ usage: pktito-cli [options] FILE...        transcribe
        pktito-cli download [--cpu] [--to DIR] MODEL
                                            download a model
 FILE is audio or video; one goes to stdout, several each beside its file.
-PATH is a file or a folder of them.
+PATH is a file or a folder of them. Past --, every argument is a FILE.
 
   -m, --model MODEL   name (see pktito-cli models) or .pkf file
                       (default: the app's)
-  -f, --format F      txt, md, srt, vtt or json (txt); or --txt, --md, ...
+      --txt, --md, --srt, --vtt, --json
+                      the transcript's format (txt)
       --times         each sentence's start time, in txt and md
       --speakers      who said what: each turn named, Speaker 1 and on
       --diarizer FILE the diarizer's .pkf for --speakers (and says it)
@@ -37,7 +38,8 @@ PATH is a file or a folder of them.
                         --cpu  the CPU: the same transcript on every computer
                                (with download, the model for any CPU)
                         --gpu  a GPU, through Vulkan (Linux and Windows)
-                        --npu  a Mac's Neural Engine
+                        --npu  a Mac's Neural Engine, or on Windows on Arm
+                               a Snapdragon's NPU
       --to DIR        with download, into DIR, apart from the app's models
                       (which the app may delete: AliceBench keeps its own)
   -q, --quiet         no progress
@@ -46,6 +48,9 @@ bench takes -m, -t, -q, --cpu, --gpu, --npu and:
       --json          results as JSON, with each transcript's SHA-256
       --ref DIR       score each against DIR/NAME.txt (word error rate and
                       character edits)
+
+pktito-cli ends 0, or 1 where a run failed (a file, a model or a device that
+is not there), or 2 where the command line cannot be acted on.
 ";
 
 fn main() {
@@ -56,13 +61,36 @@ fn main() {
     // its downloads say they are pktito-cli's, not the window's
     model::set_client("pktito-cli");
     let args: Vec<String> = std::env::args().skip(1).collect();
-    std::process::exit(match run(&args) {
-        Ok(code) => code,
+    // a command line that cannot be acted on, on any computer (an option
+    // not known, two that contradict, no file), ends 2; a run that failed
+    // ends 1, so that a script can tell a call to correct from one to retry
+    std::process::exit(match parse(&args) {
         Err(why) => {
             eprintln!("pktito-cli: {why}");
-            1
+            2
         }
+        Ok(cmd) => match run(cmd) {
+            Ok(code) => code,
+            Err(why) => {
+                eprintln!("pktito-cli: {why}");
+                1
+            }
+        },
     });
+}
+
+/// What a command line asks for
+enum Cmd {
+    Help,
+    Version,
+    Models,
+    Download {
+        name: String,
+        cpu: bool,
+        to: Option<PathBuf>,
+    },
+    Transcribe(Opts),
+    Bench(Opts),
 }
 
 struct Opts {
@@ -86,17 +114,29 @@ struct Opts {
     diarizer: Option<PathBuf>,
 }
 
-fn run(args: &[String]) -> Result<i32, String> {
-    match args.first().map(String::as_str) {
-        None | Some("-h" | "--help" | "help") => {
+fn run(cmd: Cmd) -> Result<i32, String> {
+    match cmd {
+        Cmd::Help => {
             print!("{USAGE}");
-            return Ok(0);
+            Ok(0)
         }
-        Some("--version") => {
+        Cmd::Version => {
             println!("pktito-cli {}", env!("CARGO_PKG_VERSION"));
-            return Ok(0);
+            Ok(0)
         }
-        Some("models") => return models(),
+        Cmd::Models => models(),
+        Cmd::Download { name, cpu, to } => fetch(&name, cpu || !model::neural(), to),
+        Cmd::Transcribe(o) => transcribe_all(&o),
+        Cmd::Bench(o) => bench_all(&o),
+    }
+}
+
+/// The command line as a Cmd, or why it cannot be acted on
+fn parse(args: &[String]) -> Result<Cmd, String> {
+    match args.first().map(String::as_str) {
+        None | Some("-h" | "--help" | "help") => return Ok(Cmd::Help),
+        Some("--version") => return Ok(Cmd::Version),
+        Some("models") => return Ok(Cmd::Models),
         Some("download") => {
             let (mut cpu, mut to, mut name) = (false, None, None);
             let mut rest = args[1..].iter();
@@ -108,7 +148,11 @@ fn run(args: &[String]) -> Result<i32, String> {
                 }
             }
             let name = name.ok_or("download needs a model name (see pktito-cli models)")?;
-            return fetch(name, cpu || !model::neural(), to);
+            return Ok(Cmd::Download {
+                name: name.clone(),
+                cpu,
+                to,
+            });
         }
         _ => {}
     }
@@ -134,7 +178,6 @@ fn run(args: &[String]) -> Result<i32, String> {
         let mut value = |flag: &str| it.next().cloned().ok_or(format!("{flag} needs a value"));
         match a.as_str() {
             "-m" | "--model" => o.model = Some(value(a)?),
-            "-f" | "--format" => o.ext = value(a)?.to_lowercase(),
             "--txt" | "--md" | "--srt" | "--vtt" | "--json" => o.ext = a[2..].into(),
             "--times" => o.times = true,
             "--speakers" => o.speakers = true,
@@ -153,6 +196,9 @@ fn run(args: &[String]) -> Result<i32, String> {
             "--gpu" => o.gpu = true,
             "--npu" => o.npu = true,
             "--ref" if bench => o.reference = Some(PathBuf::from(value(a)?)),
+            // past it every argument is a file's name, one that starts
+            // with a dash too
+            "--" => o.files.extend(it.by_ref().cloned()),
             "-" => return Err("reads files, not standard input".into()),
             f if f.starts_with('-') => return Err(format!("no option {f}\n{USAGE}")),
             f => o.files.push(f.into()),
@@ -161,16 +207,14 @@ fn run(args: &[String]) -> Result<i32, String> {
     if [o.cpu, o.gpu, o.npu].iter().filter(|&&d| d).count() > 1 {
         return Err("one of --cpu, --gpu and --npu".into());
     }
-    if !format::FORMATS.contains(&o.ext.as_str()) {
-        return Err(format!("no format {}: txt, md, srt, vtt or json", o.ext));
-    }
     if o.files.is_empty() {
         return Err(format!("no files given\n{USAGE}"));
     }
-    if bench {
-        return bench_all(&o);
-    }
-    transcribe_all(&o)
+    Ok(if bench {
+        Cmd::Bench(o)
+    } else {
+        Cmd::Transcribe(o)
+    })
 }
 
 /// Each file transcribed and written: on to the next after one that fails,
@@ -627,12 +671,77 @@ fn encoder(
     }
 }
 
+/// On Windows on Arm, as the app runs a model there: on a Snapdragon's NPU
+/// where the graph for this PC's chip is beside the model (the app's Manage
+/// models downloads it, with the model's file without an encoder of its
+/// own), else as elsewhere. --npu is the NPU or the reason it is not; --cpu
+/// and --gpu need a whole model file.
+#[cfg(all(windows, target_arch = "aarch64"))]
+fn encoder(
+    asr: &mut pktito::Asr,
+    model: &pktito::Model,
+    path: &Path,
+    o: &Opts,
+) -> Result<&'static str, String> {
+    let whole = model.has_encoder();
+    if (o.cpu || o.gpu) && !whole {
+        return Err(format!(
+            "{}: {} is the NPU's edition, with no encoder of its own: pktito-cli download --cpu downloads the whole model",
+            if o.cpu { "--cpu" } else { "--gpu" },
+            path.display()
+        ));
+    }
+    if o.cpu {
+        asr.set_gpu(pktito::GpuMode::Cpu);
+        return Ok("CPU");
+    }
+    if o.gpu {
+        return on_gpu(asr);
+    }
+    // the catalog model the file is, and the graph its edition for this
+    // PC's NPU loads it with (model::runs), in the app's models or any
+    // other folder
+    let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
+    let graph = model::CATALOG.iter().find_map(|e| {
+        model::runs(&dir, e)
+            .filter(|r| model::same_file(&r.model, path))
+            .and_then(|r| r.encoder)
+    });
+    let no_npu = |asr: &mut pktito::Asr, why: String| {
+        if o.npu {
+            Err(format!("--npu: {why}"))
+        } else if whole {
+            Ok(if asr.gpu_open().0 { "GPU" } else { "CPU" })
+        } else {
+            Err(why)
+        }
+    };
+    let Some(graph) = graph else {
+        return no_npu(
+            asr,
+            format!(
+                "no graph for this PC's NPU is beside {}: the app's Manage models downloads it",
+                path.display()
+            ),
+        );
+    };
+    match asr.use_qnn(&graph) {
+        Ok(()) => Ok("NPU"),
+        Err(why) => {
+            if whole && !o.npu {
+                eprintln!("pktito-cli: the NPU can't run the encoder here ({why}); not using it");
+            }
+            no_npu(asr, format!("the NPU can't run the encoder here: {why}"))
+        }
+    }
+}
+
 /// Elsewhere the CPU's, or on Linux and Windows a GPU's through Vulkan where
 /// pktito's probe of this machine finds it faster (pktito's gpu/CLIMB.md)
 /// and --cpu doesn't say otherwise. The GPU's encoder is opened here, not at
 /// the first audio, so that bench says "GPU" only where it runs, and times
 /// the transcription without the model's weights going to the GPU.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", all(windows, target_arch = "aarch64"))))]
 fn encoder(
     asr: &mut pktito::Asr,
     _model: &pktito::Model,
