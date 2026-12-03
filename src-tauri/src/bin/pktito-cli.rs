@@ -222,7 +222,7 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
 fn transcribe_all(o: &Opts) -> Result<i32, String> {
     // the computer awake until the last file is written (awake.rs)
     let _awake = awake::awake("pktito-cli is transcribing");
-    let path = model_path(o.model.as_deref())?;
+    let path = model_path(o.model.as_deref(), o.cpu || o.gpu)?;
     let model = pktito::Model::load(&path)?;
     let mut asr = pktito::Asr::new(&model, o.threads)?;
     encoder(&mut asr, &model, &path, o)?;
@@ -412,7 +412,7 @@ fn bench_all(o: &Opts) -> Result<i32, String> {
     // awake through the timing too: a sleep in the middle would be timed
     let _awake = awake::awake("pktito-cli is timing a transcription");
     let files = bench_files(&o.files)?;
-    let path = model_path(o.model.as_deref())?;
+    let path = model_path(o.model.as_deref(), o.cpu || o.gpu)?;
     let model = pktito::Model::load(&path)?;
     let mut asr = pktito::Asr::new(&model, o.threads)?;
     let encoder = encoder(&mut asr, &model, &path, o)?;
@@ -825,8 +825,10 @@ fn destination(o: &Opts, file: &Path) -> Option<PathBuf> {
 }
 
 /// The model to transcribe with: a .pkf named, or a catalog model by name,
-/// downloaded; else the one the app uses (model::usable)
-fn model_path(arg: Option<&str>) -> Result<PathBuf, String> {
+/// downloaded; else the one the app uses (model::usable). For --cpu and
+/// --gpu (whole), where the app's is an NPU's edition and the whole model
+/// is still beside it, the whole model: its encoder is the one they run.
+fn model_path(arg: Option<&str>, whole: bool) -> Result<PathBuf, String> {
     let data = model::data_dir().ok_or("no data folder for the app on this system")?;
     let dir = data.join("models");
     let Some(m) = arg else {
@@ -837,6 +839,7 @@ fn model_path(arg: Option<&str>) -> Result<PathBuf, String> {
                 let e = model::in_use(&dir, s.model.as_deref()?)?;
                 neural(&dir, e).then(|| model::slim_in(&dir, e))
             })
+            .map(|p| if whole { whole_beside(p) } else { p })
             .ok_or_else(|| {
                 "no model yet: choose one in the app, or pktito-cli download parakeet-tdt-0.6b-v2"
                     .into()
@@ -856,6 +859,23 @@ fn model_path(arg: Option<&str>) -> Result<PathBuf, String> {
         "{} isn't downloaded: pktito-cli download {}",
         e.name, e.name
     ))
+}
+
+/// The whole model beside path, where path is a catalog model's file
+/// without an encoder of its own (an NPU's edition's) and the whole one is
+/// in the same folder; else path. The app keeps both from the NPU edition's
+/// download until a transcription has run on the NPU (model::ran_on_npu).
+fn whole_beside(path: PathBuf) -> PathBuf {
+    let Some(dir) = path.parent() else {
+        return path;
+    };
+    model::CATALOG
+        .iter()
+        .chain(model::RETIRED.iter().map(|r| &r.entry))
+        .filter(|e| e.slim().is_some() && model::same_file(&model::slim_in(dir, e), &path))
+        .map(|e| model::file_in(dir, e))
+        .find(|w| w.is_file())
+        .unwrap_or(path)
 }
 
 /// Whether e's Neural Engine edition is in dir, on a Mac that runs it
@@ -1100,4 +1120,32 @@ fn use_if_none(data: &Path, e: &model::Entry) -> Result<(), String> {
         model::save_settings(data, &s)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// --cpu and --gpu take the whole model where it is beside the NPU
+    /// edition's file, and the file as it is where it is not, or is no
+    /// catalog model's.
+    #[test]
+    fn whole_model_beside_a_slim_one() {
+        let dir = std::env::temp_dir().join(format!("pktito-cli-whole-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let e = model::CATALOG
+            .iter()
+            .find(|e| e.slim().is_some())
+            .expect("a catalog model with an NPU's edition");
+        let (slim, whole) = (model::slim_in(&dir, e), model::file_in(&dir, e));
+        fs::write(&slim, b"slim").unwrap();
+        assert_eq!(whole_beside(slim.clone()), slim);
+        fs::write(&whole, b"whole").unwrap();
+        assert_eq!(whole_beside(slim.clone()), whole);
+        assert_eq!(whole_beside(whole.clone()), whole);
+        let own = dir.join("my-own.pkf");
+        fs::write(&own, b"own").unwrap();
+        assert_eq!(whole_beside(own.clone()), own);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
