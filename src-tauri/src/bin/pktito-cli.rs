@@ -323,7 +323,32 @@ fn transcribe_all(o: &Opts) -> Result<i32, String> {
             }
         }
     }
+    let stopped = [
+        Some(asr.gpu()),
+        diarizer.as_ref().map(|(_, diar)| diar.gpu()),
+    ];
+    if gpu_left(o, stopped.into_iter().flatten()) {
+        return Ok(1);
+    }
     Ok(if failed > 0 { 1 } else { 0 })
+}
+
+/// --gpu is that device or nothing, to a run's end as at its start. A GPU
+/// that fails partway is dropped and the CPU finishes (pk_asr_drop_gpu),
+/// so what the run wrote is whole; what it is not is the run that was asked
+/// for, and it ends 1, saying so, as pktito-c's does. `after` is each
+/// model's gpu() when its work is done.
+fn gpu_left(o: &Opts, after: impl Iterator<Item = (bool, pktito::Gpu)>) -> bool {
+    if !o.gpu {
+        return false;
+    }
+    match after.into_iter().find(|(on, _)| !on) {
+        Some((_, g)) => {
+            eprintln!("pktito-cli: --gpu: {}: the CPU ran the rest", g.reason);
+            true
+        }
+        None => false,
+    }
 }
 
 /// The diarizer's .pkf: the one named, else the app's (model::DIARIZER),
@@ -556,6 +581,9 @@ fn bench_all(o: &Opts) -> Result<i32, String> {
                 );
             }
         }
+    }
+    if gpu_left(o, std::iter::once(asr.gpu())) {
+        return Ok(1);
     }
     Ok(if failed > 0 { 1 } else { 0 })
 }
