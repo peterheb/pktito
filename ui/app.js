@@ -421,11 +421,55 @@ async function refresh() {
   upgrade();
 }
 
-/* A retired model's successor (st.upgrade: Parakeet Ultra in v3's place as
-   Multilingual, from 0.9.9) is offered, never downloaded unasked: the old
-   model transcribes until the person chooses Download (Peter, 2026-11-26).
-   The start screen offers it until Not now; Manage models always does. Once
-   it is here, one line says it took the place, once. */
+/* What this build has for this computer that is not here, each never
+   downloaded unasked (Peter, 2026-11-26) and all told the same way (Peter,
+   2026-12-04: one policy where each had its own): a retired model's
+   successor (st.upgrade: Parakeet Ultra in v3's place as Multilingual), an
+   NPU's edition of a model that runs here, the catalog's newer files for
+   one, and the speaker model an update of the app added to the set while
+   Speakers was on. The build's catalog against the models folder: nothing
+   is asked of the network to know. Each has a key, what is offered and its
+   size, so that one said Not now to stays unsaid until it is another. */
+function offers() {
+  const out = [];
+  for (const m of st.catalog) {
+    const what = { label: labelOf(m), mb: num(mb(m.bytes)) };
+    if (m.name === st.upgrade && !m.have && !m.partial)
+      out.push({ key: `better:${m.name}`, text: t("upgrade.text", what) });
+    if (m.faster)
+      out.push({
+        key: `faster:${m.name}:${m.faster}`,
+        text: t(isWin() ? "offers.faster_pc" : "offers.faster", what),
+      });
+    if (m.update)
+      out.push({
+        key: `update:${m.name}:${m.update}`,
+        text: t("offers.update", what),
+      });
+  }
+  if (speakersShort())
+    out.push({
+      key: `speakers:${st.diarizer.need}`,
+      text: t("offers.speakers"),
+    });
+  return out;
+}
+/* Speakers asked for, and some of its models here but not all: an update
+   of the app added one. Speakers is off until it is downloaded. */
+const speakersShort = () => {
+  const d = st.diarizer;
+  return !!d && !!prefs.speakers && !d.have && d.need > 0 && d.need < d.bytes;
+};
+/* said Not now to: prefs.offers_seen, and the successor's of before */
+const offerSeen = (o) =>
+  (prefs.offers_seen || []).includes(o.key) ||
+  (o.key.startsWith("better:") && !!st.upgrade_declined);
+
+/* The start screen's one line for them: what it is where there is one,
+   how many where several, with Manage models, where each is downloaded
+   and stays offered, and Not now, which holds until a later build offers
+   something else. Not while one of them downloads. Once a retired model's
+   successor is here, one line says it took the place, once. */
 function upgrade() {
   if (st.replaced) {
     const m = inUse();
@@ -433,14 +477,12 @@ function upgrade() {
     invoke("seen_replaced").catch(() => {});
     if (m) toast(t("models.replaced", { label: labelOf(m) }));
   }
-  const m = upgradeOffer();
-  const show = !!m && !st.upgrade_declined && !(dl && dl.name === m.name);
+  const all = offers(),
+    show = all.some((o) => !offerSeen(o)) && !dl && !enc;
   $("upgrade").hidden = !show;
   if (show)
-    $("upgrade-text").textContent = t("upgrade.text", {
-      label: labelOf(m),
-      mb: num(mb(m.bytes)),
-    });
+    $("upgrade-text").textContent =
+      all.length === 1 ? all[0].text : t("offers.several", { n: all.length });
 }
 const upgradeOffer = () =>
   (st.upgrade && st.catalog.find((x) => x.name === st.upgrade)) || null;
@@ -563,25 +605,13 @@ function modelMenu(anchor, keys) {
         `<span>${esc(baseName(st.model_file))}</span><small title="${esc(st.model_file)}">${esc(st.model_file)}</small>${ICON.check}</button>`,
     );
   }
-  // Manage models in every edition: each model's size and Delete, and on a
-  // Mac the Neural Engine encoder offered for a whole model file (Peter,
-  // 2026-11-02), beside Open a model file, the two that open a window; then
-  // where the models are, about 620 MB each and the files the CLI takes with
-  // -m, except in the Store edition, whose are in its package, which
-  // Explorer can't show.
-  const show = esc(revealLabel());
-  const file = st.model_file
-    ? baseName(st.model_file)
-    : st.model
-      ? `${st.model}.pkf`
-      : "";
+  // Manage models in every edition: each model's size and Delete, what
+  // this build offers for each, and where the models are (its foot), beside
+  // Open a model file, the two that open a window.
   items.push(
     `<div class="pk-menu-sep" aria-hidden="true"></div>` +
       `<button class="pk-mi" type="button" role="menuitem" data-own="1"><span>${esc(t("models.open_file"))}</span></button>` +
-      `<button class="pk-mi" type="button" role="menuitem" data-manage="1"><span>${esc(t("models.manage"))}</span></button>` +
-      (st.reveal
-        ? `<button class="pk-mi" type="button" role="menuitem" data-reveal="1"${file ? ` title="${esc(file)}"` : ""}><span>${show}</span></button>`
-        : ""),
+      `<button class="pk-mi" type="button" role="menuitem" data-manage="1"><span>${esc(t("models.manage"))}</span></button>`,
   );
   openMenu(anchor, keys, items.join(""), "down right", (m) => {
     m.onclick = async (e) => {
@@ -589,7 +619,6 @@ function modelMenu(anchor, keys) {
       if (!b) return;
       closeMenu();
       if (b.dataset.own) return useOwnFile();
-      if (b.dataset.reveal) return invoke("reveal_model").catch(toastErr);
       if (b.dataset.manage) {
         // the models folder as it is now, not at the last status: an NPU
         // run deletes the whole .pkf (editions::ran), and status puts a
@@ -705,25 +734,35 @@ function renderManage() {
           `<button class="pk-btn" type="button" data-upgrade="1" aria-describedby="offer-upgrade">${esc(t("manage.get"))}</button></li>`,
       );
   }
-  // the speaker model, in the same folder and the same total (Peter,
-  // 2026-11-14), and what a download of it that stopped kept; one under way
-  // is the switch's to show
+  // the speaker models, a set, in the same folder and the same total
+  // (Peter, 2026-11-14), and what a download of them that stopped kept; one
+  // under way is the switch's to show
   const d = st.diarizer;
   if (d && d.have) {
     used += d.bytes;
-    const size = t("manage.size", { mb: num(mb(d.bytes)) });
     rows.push(
       row(
         "speakers",
         t("manage.speakers"),
         d.name,
-        esc(`${d.name}${DOT}${size}`),
+        esc(t("manage.size", { mb: num(mb(d.bytes)) })),
       ),
     );
   }
+  // some of the set here and not all, after an update of the app that
+  // added a model to it: Speakers is off until the rest is downloaded
+  if (d && !d.have && d.need < d.bytes) {
+    used += d.bytes - d.need;
+    if (!d.kept && spkBusy !== "downloading")
+      rows.push(
+        `<li><div class="pk-kept-text"><span class="pk-ui" id="offer-speakers">${esc(t("manage.speakers"))}</span>` +
+          `<small class="pk-small">${esc(t("manage.speakers_more", { mb: num(mb(d.need)) }))}</small></div>` +
+          `<button class="pk-btn" type="button" data-speakers-get="1" aria-describedby="offer-speakers">${esc(t("manage.get"))}</button></li>`,
+      );
+  }
   if (d && d.kept && spkBusy !== "downloading") {
     used += d.kept;
-    const got = { got: num(mb(d.kept)), total: num(mb(d.bytes)) };
+    const got = { got: num(mb(d.kept)), total: num(mb(d.need)) };
     rows.push(
       row(
         "speakers",
@@ -739,8 +778,18 @@ function renderManage() {
       ? t("manage.used_gb", { gb: num(used / 1e9, 2) })
       : t("manage.used_mb", { mb: num(mb(used)) });
   $("manage-body").innerHTML = rows.length
-    ? `<ul class="pk-kept">${rows.join("")}</ul><p class="pk-small pk-kept-total">${esc(total)}</p>`
+    ? `<ul class="pk-kept">${rows.join("")}</ul>`
     : `<p class="pk-small">${esc(t("manage.none"))}</p>`;
+  // under the list: what they come to, and where they are, about 620 MB
+  // each and the files the CLI takes with -m (Peter, 2026-12-04: in the
+  // model menu until then, "not worthy of being a menu item"); not in the
+  // Store edition, whose are in its package, which Explorer can't show
+  $("manage-foot").innerHTML =
+    `<span class="pk-small">${rows.length ? esc(total) : ""}</span>` +
+    (st.reveal
+      ? `<button class="pk-btn pk-btn-ghost" type="button" data-reveal="1">${esc(revealLabel())}</button>`
+      : "");
+  $("manage-foot").hidden = !rows.length && !st.reveal;
 }
 
 /* Faster's or Update's download, in its row alone: a model's first
@@ -874,7 +923,7 @@ async function deleteKept(b) {
 async function deleteSpeakerModel(b) {
   const d = st.diarizer,
     part = !!b.dataset.part;
-  const frees = num(mb(part ? d.kept : d.bytes));
+  const frees = num(mb(part ? d.kept : d.bytes - d.need));
   const yes = await ask(
     t(part ? "manage.ask_part_title" : "manage.ask_speakers_title"),
     t(part ? "manage.ask_speakers_part_text" : "manage.ask_speakers_text", {
@@ -896,7 +945,7 @@ async function deleteSpeakerModel(b) {
   }
 }
 
-$("manage-body").onclick = (e) => {
+$("manage-body").onclick = async (e) => {
   const b = e.target.closest("[data-delete]");
   if (b && !b.disabled) deleteKept(b);
   const g = e.target.closest("[data-encoder]");
@@ -907,14 +956,32 @@ $("manage-body").onclick = (e) => {
     getUpgrade();
     renderManage();
   }
+  if (e.target.closest("[data-speakers-get]")) {
+    try {
+      await invoke("download_diarizer");
+      spkBusy = "downloading";
+      renderManage();
+      focusManage();
+    } catch (err) {
+      toastErr(err);
+    }
+  }
+};
+$("manage-foot").onclick = (e) => {
+  if (e.target.closest("[data-reveal]")) invoke("reveal_model").catch(toastErr);
 };
 $("manage-close").onclick = () => closeManage();
-$("upgrade-yes").onclick = () => getUpgrade();
-$("upgrade-no").onclick = () => {
-  const m = upgradeOffer();
-  st.upgrade_declined = true;
+$("upgrade-yes").onclick = async () => {
+  await refresh().catch(toastErr);
+  openManage($("upgrade-yes"));
+};
+$("upgrade-no").onclick = async () => {
+  await setPref(
+    "offers_seen",
+    offers().map((o) => o.key),
+  );
   upgrade();
-  if (m) invoke("decline_upgrade", { name: m.name }).catch(toastErr);
+  $("side-choose").focus({ preventScroll: true });
 };
 $("manage").addEventListener("click", (e) => {
   if (e.target === $("manage")) closeManage();
@@ -1061,7 +1128,7 @@ function updateChoose() {
   $("go-note").textContent = w
     ? t("setup.waiting", { n: w })
     : !m.have && wantSpeakers()
-      ? t("setup.then_speakers", { mb: mb(st.diarizer.bytes) })
+      ? t("setup.then_speakers", { mb: mb(st.diarizer.need) })
       : "";
 }
 
@@ -1199,7 +1266,7 @@ listen("download", async (e) => {
         name: st.diarizer.name,
         step: "downloading",
         got: 0,
-        total: st.diarizer.bytes,
+        total: st.diarizer.need,
         speed: 0,
         host: s.host,
         problem: null,
@@ -3733,6 +3800,13 @@ let spkFor = null;
    behind the app's back (Peter, 2026-11-21: a download is asked for, never
    begun at the first open). A transcription begun before the model is
    here goes without, as main.rs has it. */
+/* what turning Speakers on without its models asks: for all of them, or
+   for the one an update of the app added */
+const speakersAsk = (d) =>
+  t(d.need < d.bytes ? "speakers.ask_more" : "speakers.ask_about", {
+    mb: num(d.need / 1e6),
+    n: num(SPEAKERS),
+  });
 const readySpkOn = () =>
   !!prefs.speakers &&
   !!st.diarizer &&
@@ -3750,8 +3824,8 @@ $("ready-spk").onclick = async () => {
     d = st.diarizer;
   if (on && d && !d.have) {
     const yes = await ask(
-      t("speakers.ask_title"),
-      t("speakers.ask_about", { mb: num(d.bytes / 1e6), n: num(SPEAKERS) }),
+      t(d.need < d.bytes ? "speakers.ask_more_title" : "speakers.ask_title"),
+      speakersAsk(d),
       t("speakers.download"),
       $("ready-spk"),
       { safe: true },
@@ -4002,8 +4076,8 @@ $("spk").onclick = async (e) => {
   // downloaded, and this transcript's found once it is here (spkFor)
   if (d && !d.have) {
     const yes = await ask(
-      t("speakers.ask_title"),
-      t("speakers.ask_about", { mb: num(d.bytes / 1e6), n: num(SPEAKERS) }),
+      t(d.need < d.bytes ? "speakers.ask_more_title" : "speakers.ask_title"),
+      speakersAsk(d),
       t("speakers.download"),
       $("spk"),
       { safe: true },
@@ -4044,8 +4118,8 @@ async function spkWhileRunning(f) {
     const d = st.diarizer;
     if (d && !d.have) {
       const yes = await ask(
-        t("speakers.ask_title"),
-        t("speakers.ask_about", { mb: num(d.bytes / 1e6), n: num(SPEAKERS) }),
+        t(d.need < d.bytes ? "speakers.ask_more_title" : "speakers.ask_title"),
+        speakersAsk(d),
         t("speakers.download"),
         $("spk"),
         { safe: true },

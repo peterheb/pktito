@@ -319,17 +319,36 @@ struct Status {
     voices: bool,
 }
 
-/// The diarizer as the Speakers switch offers it: what it is, its size, and
-/// whether it is here.
+/// The speaker models as the Speakers switch offers them, a set
+/// (model::speaker_set) under the diarizer's name: what they come to, and
+/// whether they are here.
 #[derive(Serialize)]
 struct DiarizerOffer {
     name: &'static str,
     license: &'static str,
+    /// The set's size.
     bytes: u64,
+    /// What of it is still to download: all of it, or after an update of
+    /// the app that added a model to the set, that model.
+    need: u64,
     /// What a download of it that stopped kept, for Manage models' list and
     /// its total.
     kept: u64,
+    /// All of it is here: Speakers can be on.
     have: bool,
+}
+
+fn speakers_offer(data: &Path) -> Option<DiarizerOffer> {
+    let d = model::DIARIZER?;
+    let wanted = model::speakers_wanted(&data.join("models"));
+    Some(DiarizerOffer {
+        name: d.name,
+        license: d.license,
+        bytes: model::speaker_set().iter().map(|d| d.model.bytes).sum(),
+        need: wanted.iter().map(|w| w.bytes).sum(),
+        kept: wanted.iter().map(|w| w.partial()).sum(),
+        have: model::speakers_here(data),
+    })
 }
 
 /// A file dialog owned by the window on Windows, so that it is modal and in
@@ -400,21 +419,13 @@ fn ensure_diarizer<'a>(
     Ok(slot.as_mut().unwrap())
 }
 
-/// The speaker embedder's model where it is here; else fetched, quietly,
-/// where the build offers one (model::EMBEDDER: 5.7 MB, a download the
-/// window need not show), and loaded. None where there is none to load.
-/// Asked for only while recognizing speakers is on (hear_voices).
+/// The speaker embedder's model, loaded where it is here; None where it
+/// is not. It is one of the speaker models, downloaded with the diarizer
+/// when Speakers is turned on (model::speaker_set), and never fetched from
+/// here: until 2026-12-04 it was, quietly, the one download the app began
+/// by itself.
 fn ensure_embedder<'a>(slot: &'a mut Option<Embedder>, data: &Path) -> Option<&'a mut Embedder> {
-    let path = match model::embedder_file(data) {
-        Some(p) => p,
-        None => {
-            let e = model::EMBEDDER?;
-            let dir = data.join("models");
-            fs::create_dir_all(&dir).ok()?;
-            let w = model::Wanted::diarizer(&dir, &e);
-            download::Job::for_file(&w).run_file(&w, &|_| {})?
-        }
-    };
+    let path = model::embedder_file(data)?;
     if slot.as_ref().is_none_or(|e| e.path != path) {
         *slot = None;
         let model = pktito::Model::load(&path).ok()?;
@@ -667,13 +678,7 @@ fn status(app: AppHandle, state: State<'_, AppState>) -> Result<Status, Problem>
         reveal: !in_package,
         media: decode::MEDIA,
         video: VIDEO,
-        diarizer: model::DIARIZER.map(|d| DiarizerOffer {
-            name: d.name,
-            license: d.license,
-            bytes: d.model.bytes,
-            kept: model::Wanted::diarizer(&data.join("models"), &d).partial(),
-            have: model::diarizer_file(&data).is_some(),
-        }),
+        diarizer: speakers_offer(&data),
         voices: model::EMBEDDER.is_some() || model::embedder_file(&data).is_some(),
     })
 }
@@ -832,9 +837,10 @@ fn ready(app: &AppHandle, e: &'static model::Entry) {
     let _ = app.emit("preparing", false);
 }
 
-/// Download the diarizer, after the first model in the setup or the first
-/// time the Speakers switch is turned on; "download" events under its name
-/// say how it goes, as a model's do.
+/// Download the speaker models (model::speaker_set), after the first model
+/// in the setup or when the Speakers switch is turned on without them;
+/// "download" events under the diarizer's name say how it goes, as a
+/// model's do.
 #[tauri::command]
 fn download_diarizer(app: AppHandle, state: State<'_, AppState>) -> Result<(), Problem> {
     let d = model::DIARIZER.ok_or("no diarizer in this build")?;
@@ -858,17 +864,18 @@ fn download_diarizer(app: AppHandle, state: State<'_, AppState>) -> Result<(), P
         }
     }
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let w = model::Wanted::diarizer(&dir, &d);
-    let job = Arc::new(download::Job::for_file(&w));
+    // what of the set is not here: all of it, or the model an update of
+    // the app added to it
+    let files = model::speakers_wanted(&dir);
+    if files.is_empty() {
+        return Ok(());
+    }
+    let job = Arc::new(download::Job::files(&files));
     *slot = Some(job.clone());
     let tell = app.clone();
-    job.start_file(
-        w,
-        move |s| {
-            let _ = tell.emit("download", s);
-        },
-        |_| {},
-    );
+    job.start_files(files, move |s| {
+        let _ = tell.emit("download", s);
+    });
     Ok(())
 }
 
@@ -908,7 +915,10 @@ fn speakers_of(app: &AppHandle, id: &str) -> Result<Found, Problem> {
     let _awake = awake::awake("pktito is finding the speakers");
     let state = app.state::<AppState>();
     let data = data_dir(app)?;
-    let path = model::diarizer_file(&data).ok_or_else(|| Problem::new("speakers.no_model"))?;
+    // the speaker models are a set: without all of it, none of it runs
+    let path = model::diarizer_file(&data)
+        .filter(|_| model::speakers_here(&data))
+        .ok_or_else(|| Problem::new("speakers.no_model"))?;
     let mut t = recent::load(&data, id)?;
     // the recording as pktito heard it, or the file again if the cache let it go
     let x = match audiocache::load_any(&heard_dir(app)?, id) {
@@ -1071,14 +1081,15 @@ fn delete_diarizer(
                 return Ok(());
             }
         }
-        return model::delete_diarizer(&dir, &d, true).map_err(cant);
+        return model::delete_speakers(&dir, true).map_err(cant);
     }
-    // held until the file is gone, so that nothing loads it meanwhile
-    let Ok(mut slot) = state.diarizer.try_lock() else {
+    // held until the files are gone, so that nothing loads them meanwhile
+    let (Ok(mut slot), Ok(mut heard)) = (state.diarizer.try_lock(), state.embedder.try_lock())
+    else {
         return Err(Problem::new("manage.speakers_busy"));
     };
-    *slot = None;
-    model::delete_diarizer(&dir, &d, false).map_err(cant)
+    (*slot, *heard) = (None, None);
+    model::delete_speakers(&dir, false).map_err(cant)
 }
 
 /// A .pkf already on this computer, checked by loading it.
@@ -1296,7 +1307,7 @@ fn job(app: &AppHandle, id: u32, path: &Path) {
     };
     // who said what too, with the switch on and the diarizer downloaded
     let diarizer = match settings.prefs.speakers {
-        true => model::diarizer_file(&data),
+        true => model::diarizer_file(&data).filter(|_| model::speakers_here(&data)),
         false => None,
     };
     let _using = Using::new(&state.transcribing, &model_path);

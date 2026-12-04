@@ -186,18 +186,54 @@ pub fn embedder_file(data: &Path) -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
-/// The diarizer's files in dir, the models folder, deleted to free their
-/// room, as Manage models deletes a model's: its model and what a download
-/// of it kept, or with part what the download kept alone, each with its
-/// record that it checked (mark). Nothing may have the model loaded: on
-/// Windows a file that is mapped can't be deleted.
-pub fn delete_diarizer(dir: &Path, d: &Diarizer, part: bool) -> Result<(), String> {
-    let w = Wanted::diarizer(dir, d);
-    let files = if part {
-        vec![w.part]
-    } else {
-        vec![w.part, w.dst]
-    };
+/// The speaker models, a set (Peter, 2026-12-04: "they come as a set"):
+/// the diarizer, which says who speaks when, and where the build has one
+/// the embedder, which recognizes a speaker across recordings. Speakers is
+/// on with all of them here and off without: they are asked for together,
+/// shown as one in Manage models and deleted together, and none is ever
+/// fetched by itself (the embedder was, quietly, until then).
+pub fn speaker_set() -> Vec<Diarizer> {
+    DIARIZER.into_iter().chain(EMBEDDER).collect()
+}
+
+/// Whether the whole set is here: Speakers can be on.
+pub fn speakers_here(data: &Path) -> bool {
+    diarizer_file(data).is_some() && (EMBEDDER.is_none() || embedder_file(data).is_some())
+}
+
+/// The set's files in dir that are not here, to download: each under the
+/// diarizer's name, which the set's download goes by.
+pub fn speakers_wanted(dir: &Path) -> Vec<Wanted> {
+    let name = DIARIZER.map(|d| d.name).unwrap_or_default();
+    speaker_set()
+        .iter()
+        .map(|d| Wanted {
+            name: name.into(),
+            ..Wanted::diarizer(dir, d)
+        })
+        .filter(|w| !w.here())
+        .collect()
+}
+
+/// delete_speakers, for the phones, whose set is the diarizer.
+pub fn delete_diarizer(dir: &Path, _d: &Diarizer, part: bool) -> Result<(), String> {
+    delete_speakers(dir, part)
+}
+
+/// The speaker models' files in dir, the models folder, deleted to free
+/// their room, as Manage models deletes a model's: each model and what a
+/// download of it kept, or with part what the download kept alone, each
+/// with its record that it checked (mark). Nothing may have them loaded:
+/// on Windows a file that is mapped can't be deleted.
+pub fn delete_speakers(dir: &Path, part: bool) -> Result<(), String> {
+    let mut files = Vec::new();
+    for d in speaker_set() {
+        let w = Wanted::diarizer(dir, &d);
+        files.push(w.part);
+        if !part {
+            files.push(w.dst);
+        }
+    }
     for f in &files {
         match fs::remove_file(f) {
             Err(err) if err.kind() != io::ErrorKind::NotFound => {
@@ -772,6 +808,10 @@ pub struct Prefs {
     /// says so under the strip, the first time a name is recognized, was
     /// closed (app.js, voicesShown).
     pub recognized_seen: bool,
+    /// What the start screen offered that Not now was said to (app.js,
+    /// offers: a better model, a faster or newer edition, a speaker model),
+    /// by its key: offered there again only when it is something else.
+    pub offers_seen: Vec<String>,
 }
 
 impl Default for Prefs {
@@ -788,6 +828,7 @@ impl Default for Prefs {
             speakers: true,
             names: false,
             recognized_seen: false,
+            offers_seen: Vec::new(),
         }
     }
 }
@@ -1525,6 +1566,40 @@ mod tests {
     /// download, and once it is here it takes v3's place, v3's file goes,
     /// and the line that says so is due once. A v3 only on disk, which the
     /// window doesn't use, is left alone.
+    /// The speaker models are one thing to have, to download and to
+    /// delete: with the diarizer here and the embedder not, as after an
+    /// update of the app that added it, Speakers has no models, and what
+    /// is wanted is the embedder alone, under the set's name.
+    #[test]
+    fn the_speaker_models_are_a_set() {
+        let Some(d) = DIARIZER else { return };
+        let data = scratch("speaker-set");
+        let dir = data.join("models");
+        fs::create_dir_all(&dir).unwrap();
+        let put = |p: &Part| {
+            fs::File::create(dir.join(p.file))
+                .unwrap()
+                .set_len(p.bytes)
+                .unwrap()
+        };
+        assert!(!speakers_here(&data));
+        assert_eq!(speakers_wanted(&dir).len(), speaker_set().len());
+        put(&d.model);
+        if let Some(e) = EMBEDDER {
+            assert!(!speakers_here(&data), "the diarizer alone is not the set");
+            let w = speakers_wanted(&dir);
+            assert_eq!(w.len(), 1);
+            assert_eq!((w[0].name.as_str(), w[0].bytes), (d.name, e.model.bytes));
+            put(&e.model);
+        }
+        assert!(speakers_here(&data));
+        assert!(speakers_wanted(&dir).is_empty());
+        delete_speakers(&dir, false).unwrap();
+        assert!(!speakers_here(&data));
+        assert_eq!(speakers_wanted(&dir).len(), speaker_set().len());
+        let _ = fs::remove_dir_all(&data);
+    }
+
     #[test]
     fn a_retired_model_gives_way_to_its_successor_once_it_is_here() {
         let data = scratch("retire");

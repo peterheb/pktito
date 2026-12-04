@@ -171,6 +171,30 @@ impl Job {
         });
     }
 
+    /// start_file() for several files, counted as one (files, run_files):
+    /// the speaker models, a set.
+    pub fn start_files(
+        self: &std::sync::Arc<Job>,
+        files: Vec<Wanted>,
+        tell: impl Fn(&State) + Send + 'static,
+    ) {
+        self.alive.store(true, Ordering::Release);
+        self.ctl.pause.store(false, Ordering::Relaxed);
+        let job = self.clone();
+        struct Over(std::sync::Arc<Job>);
+        impl Drop for Over {
+            fn drop(&mut self) {
+                self.0.alive.store(false, Ordering::Release);
+            }
+        }
+        thread::spawn(move || {
+            let over = Over(job);
+            let job = &over.0;
+            job.run_files(&files, &tell);
+            tell(&job.state());
+        });
+    }
+
     /// The download on this thread: `tell` hears each change of state as it
     /// goes, and state() says how it ended; the checked file, or None where
     /// it stopped short. start runs it on a thread of its own.

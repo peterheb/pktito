@@ -2061,8 +2061,11 @@ html:not([data-chrome="win"]) .pk-head > #stop {
 .pk-kept-text .pk-small {
   overflow-wrap: anywhere;
 }
-.pk-kept-total {
-  margin-top: var(--space-2);
+#manage-body {
+  padding-bottom: 16px;
+}
+#manage-foot {
+  min-height: 52px;
 }
 
 /* Saved speakers: what it is for, a search once the people are many,
@@ -2122,9 +2125,11 @@ html:not([data-chrome="win"]) .pk-head > #stop {
 .pk-voices-hint:empty {
   display: none;
 }
-/* as the head is: 10 px above and below, the checkbox on the left line and
-   Forget all's last letter on the right, 12 px inside its button */
-.pk-voices-foot {
+/* A sheet's foot, under its list however far that is scrolled (Saved
+   speakers', Manage models'): as the head is, 10 px above and below, what
+   it says on the left line and its button's last letter on the right, 12
+   px inside the button */
+.pk-sheet-foot {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -2133,10 +2138,10 @@ html:not([data-chrome="win"]) .pk-head > #stop {
   padding: 10px 12px 10px 24px;
   background: var(--surface);
 }
-.pk-voices-foot[hidden] {
+.pk-sheet-foot[hidden] {
   display: none;
 }
-.pk-voices-foot .pk-check {
+.pk-sheet-foot .pk-check {
   padding-left: 0;
 }
 /* one person's voices: back to the people, then who */
