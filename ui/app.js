@@ -4287,7 +4287,7 @@ function peopleHtml(v) {
             ? `<small class="pk-small">${esc(t("voices.in", { n: p.transcripts }))}</small>`
             : "");
     return (
-      `<li data-name="${esc(p.name.toLowerCase())}">${playBtn(first.id, p.name, first.audio)}` +
+      `<li data-name="${esc(p.name.toLowerCase())}"${voicesRenaming === p.id ? ' class="is-renaming"' : ""}>${playBtn(first.id, p.name, first.audio)}` +
       `<div class="pk-kept-text">${text}</div>` +
       `<button class="pk-btn pk-btn-ghost pk-btn-ico" type="button" data-more="${p.id}" aria-haspopup="menu" aria-expanded="false" ` +
       `title="${esc(t("voices.more", { name: p.name }))}" aria-label="${esc(t("voices.more", { name: p.name }))}">${ICON.dots}</button></li>`
@@ -4303,15 +4303,29 @@ function peopleHtml(v) {
       : "") +
     (v.people.length
       ? `<ul class="pk-kept pk-voices">${v.people.map(row).join("")}</ul>`
-      : "") +
-    `<div class="pk-voices-foot">` +
+      : "")
+  );
+}
+
+/* under the people: whether speakers are recognized, and Forget all */
+function voicesFootHtml(v) {
+  return (
     `<label class="pk-check"><input type="checkbox" data-voices-on${v.on ? " checked" : ""}><span>${esc(t("voices.toggle"))}</span></label>` +
     (v.people.length
       ? `<button class="pk-btn pk-btn-ghost" type="button" data-forget-all>${esc(t("voices.delete_all"))}</button>`
-      : "") +
-    `</div>`
+      : "")
   );
 }
+
+/* the width the list's scrollbar takes from it, for app.css to give back
+   (as the recent list's): Windows' takes 15 px, and the rows' right edge
+   stood 39 px from the sheet's where their left is 24 (Peter's 9950X,
+   2026-12-04) */
+function voicesGutter() {
+  const b = $("voices-body");
+  b.style.setProperty("--sb", `${b.offsetWidth - b.clientWidth}px`);
+}
+new ResizeObserver(voicesGutter).observe($("voices-body"));
 
 /* one person's voices */
 function voicesOfHtml(p) {
@@ -4336,8 +4350,12 @@ async function renderVoices() {
   if (!v) return;
   const p = voicesFor && v.people.find((x) => x.id === voicesFor);
   if (!p) voicesFor = "";
-  const body = $("voices-body");
+  const body = $("voices-body"),
+    foot = $("voices-foot");
   body.innerHTML = p ? voicesOfHtml(p) : peopleHtml(v);
+  foot.hidden = !!p;
+  foot.innerHTML = p ? "" : voicesFootHtml(v);
+  voicesGutter();
   if (p) return;
   if (voicesQuery) voicesFilter(voicesQuery);
   const field = body.querySelector("[data-field]");
@@ -4483,8 +4501,8 @@ async function clipAudio(path) {
   );
 }
 
-$("voices-body").onclick = voicesDo;
-$("voices-body").onchange = async (e) => {
+$("voices-body").onclick = $("voices-foot").onclick = voicesDo;
+$("voices-foot").onchange = async (e) => {
   const c = e.target.closest("[data-voices-on]");
   if (!c) return;
   await invoke("voices_on", { on: c.checked }).catch(toastErr);

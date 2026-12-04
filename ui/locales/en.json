@@ -282,7 +282,7 @@
   "voices.delete_all_text": "pktito will forget every saved voice and its clips. The names stay in your transcripts.",
   "voices.toggle": "Recognize speakers in new transcripts",
   "voices.back": "All saved speakers",
-  "voices.of_about": "pktito recognizes {name} by these voices. Remove one that isn’t theirs.",
+  "voices.of_about": "pktito recognizes {name} by these voices. If one is someone else, remove it.",
   "voices.from": "From {file}",
   "voices.from_gone": "From a transcript no longer in your list",
   "voices.remove": "Remove",
