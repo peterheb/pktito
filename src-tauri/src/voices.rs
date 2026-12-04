@@ -1,5 +1,5 @@
 //! Speakers recognized across recordings (PKT-48): a person named in one
-//! transcript is proposed by name in the next where they speak.
+//! transcript is given their name in the next where they speak.
 //!
 //! Once speakers are found, each speaker is heard in a few clean clips
 //! (libpktito's pk_voice_clips: 4 s of their speech no one else talks
@@ -7,19 +7,31 @@
 //! and the embeddings kept beside the transcript, with one short clip of
 //! the speaker's audio to play: naming needs neither the recording again.
 //!
-//! With it turned on (asked once, at the first rename), every speaker is
-//! saved: as a person, by name, once a speaker is named, and until then as
-//! one of the Others. A new speaker is matched against the named people
-//! alone (pk_voice_name, whose rule and cutoff are libpktito's
-//! docs/VOICES.md), and the person found is given as the speaker's name
-//! outright, marked as proposed so that the window offers "Not {name}". A
-//! "Not" is kept with the speaker, who is not proposed as that person
-//! again.
+//! It is on unless turned off in Saved speakers, and nothing is asked
+//! (Peter, 2026-12-04, of the question it had at the first rename: "the
+//! Legal Department wants me to agree to something", in the middle of
+//! naming a speaker). A speaker named by hand is saved as a person, by
+//! that name, with their voice: the embedding of their first clip, and the
+//! clip to play. A new speaker is matched against the people
+//! (pk_voice_name, whose rule and cutoff are libpktito's docs/VOICES.md),
+//! and the person found is given as the speaker's name outright, marked as
+//! recognized. Renaming a recognized speaker is the correction: they are
+//! not proposed as that person again. A speaker no one has named is no one:
+//! their clips stay with their transcript, and are matched again whenever
+//! the people change (spread).
+//!
+//! A person has up to MAX_VOICES voices: the same person over an ad's
+//! music, or in another room, is often not heard as the voice saved first.
+//! A voice is added only by what the user does, naming a speaker the rule
+//! did not recognize with a saved person's name, or giving one person
+//! another's name (the two are one), and never by a recognized name: a
+//! wrong guess cannot spoil a person.
 //!
 //! All of it is in the app's data folder, which backs up as the
-//! transcripts do: voices/index.json (the people), voices/people/<id>.wav
-//! (each one's clip), voices/heard/<transcript>.json and
-//! voices/heard/<transcript>.<n>.wav (each transcript's speakers).
+//! transcripts do: voices/index.json (the people and their voices),
+//! voices/people/<voice>.wav (each voice's clip), voices/heard/
+//! <transcript>.json and voices/heard/<transcript>.<n>.wav (each
+//! transcript's speakers).
 
 use crate::pktito::{self, Embed, SpkSeg};
 use crate::recent;
@@ -31,6 +43,9 @@ use std::sync::Mutex;
 
 /// The clips a speaker is heard in: what the rule was measured with.
 pub const MAX_CLIPS: usize = 8;
+/// The voices a person keeps. At the limit a new one is not kept: the
+/// person's are the user's own choices, and none is dropped for another.
+pub const MAX_VOICES: usize = 5;
 /// 16 kHz, the diarizer's and the embedder's rate.
 const RATE: usize = 16000;
 /// A clip the embedder hears, as pk_voice_clips picks them.
@@ -46,26 +61,84 @@ static LOCK: Mutex<()> = Mutex::new(());
 /// The people saved, and whether recognizing speakers is on.
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Store {
-    /// None until asked; then the answer.
+    /// Some(false) once turned off in Saved speakers; on otherwise (None,
+    /// and the Some(true) of the builds that asked).
     #[serde(default)]
     pub on: Option<bool>,
     #[serde(default)]
     pub people: Vec<Person>,
 }
 
+impl Store {
+    pub fn is_on(&self) -> bool {
+        self.on != Some(false)
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
+#[serde(from = "PersonFile")]
 pub struct Person {
     pub id: String,
-    /// "" for one of the Others: saved, not named.
     pub name: String,
-    /// The embedding a new speaker is matched against: their first clip's
-    /// (pk_voice_profile), as the test that set the cutoff saved people.
-    pub profile: Vec<f32>,
-    /// The transcript and speaker they were saved from.
-    pub from: String,
-    pub speaker: u32,
+    /// Their voices, the one saved first first: never empty.
+    pub voices: Vec<Sample>,
     /// When, in seconds since 1970.
     pub made: u64,
+}
+
+/// One voice of a person: a speaker of a transcript, as they were heard.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Sample {
+    /// Its clip to play is people/<id>.wav.
+    pub id: String,
+    /// The embedding a new speaker is matched against: the speaker's first
+    /// clip's (pk_voice_profile), as the test that set the cutoff saved
+    /// people.
+    pub profile: Vec<f32>,
+    /// The transcript and speaker it was saved from.
+    pub from: String,
+    pub speaker: u32,
+    pub made: u64,
+}
+
+/// A person as index.json has them, and as it had them while a person was
+/// one voice (profile, from and speaker their own; the clip people/<the
+/// person's id>.wav).
+#[derive(Deserialize)]
+struct PersonFile {
+    id: String,
+    name: String,
+    #[serde(default)]
+    voices: Vec<Sample>,
+    #[serde(default)]
+    profile: Vec<f32>,
+    #[serde(default)]
+    from: String,
+    #[serde(default)]
+    speaker: u32,
+    #[serde(default)]
+    made: u64,
+}
+
+impl From<PersonFile> for Person {
+    fn from(f: PersonFile) -> Person {
+        let mut voices = f.voices;
+        if voices.is_empty() && !f.profile.is_empty() {
+            voices.push(Sample {
+                id: f.id.clone(),
+                profile: f.profile,
+                from: f.from,
+                speaker: f.speaker,
+                made: f.made,
+            });
+        }
+        Person {
+            id: f.id,
+            name: f.name,
+            voices,
+            made: f.made,
+        }
+    }
 }
 
 /// One speaker of a transcript.
@@ -76,16 +149,19 @@ pub struct Voice {
     pub clips: Vec<Vec<f32>>,
     /// Whether a clip to play was kept (heard/<transcript>.<n>.wav).
     pub audio: bool,
-    /// The person, named or one of the Others, they were saved as or found
-    /// to be.
+    /// The person they were named or recognized as.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
-    /// Whether the person's name was proposed, not given by hand.
+    /// Whether the person's name was recognized, not given by hand.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub proposed: bool,
     /// The people they were said not to be.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub not: Vec<String>,
+    /// Their name is text alone: the person it was has been forgotten, and
+    /// is not saved again from it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub text: bool,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -94,7 +170,7 @@ pub struct Heard {
 }
 
 /// A transcript's names as the voices changed them, for the window: the
-/// whole list, and the speakers whose names are proposed.
+/// whole list, and the speakers whose names were recognized.
 #[derive(Clone, Serialize)]
 pub struct Renamed {
     pub recent: String,
@@ -114,7 +190,8 @@ pub fn heard_wav(data: &Path, id: &str, speaker: u32) -> PathBuf {
     root(data).join("heard").join(format!("{id}.{speaker}.wav"))
 }
 
-pub fn person_wav(data: &Path, id: &str) -> PathBuf {
+/// The clip of a person's voice, by the voice's id.
+pub fn sample_wav(data: &Path, id: &str) -> PathBuf {
     root(data).join("people").join(format!("{id}.wav"))
 }
 
@@ -123,11 +200,27 @@ fn said(p: crate::strings::Problem) -> String {
     format!("{}: {}", p.key, p.detail)
 }
 
+/// The people. Until 2026-12-04 a speaker no one had named was saved too,
+/// as one of "the Others", matched against no one and listed for naming
+/// (Peter: "what is anyone meant to do with the unnamed ones"); those are
+/// let go here, their clips with them, and gone from the file at its next
+/// write. A speaker linked to one is no one (settle).
 pub fn load_store(data: &Path) -> Store {
-    fs::read(root(data).join("index.json"))
+    let mut s: Store = fs::read(root(data).join("index.json"))
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    s.people.retain(|p| {
+        let keep = !p.name.trim().is_empty() && !p.voices.is_empty();
+        if !keep {
+            let _ = fs::remove_file(sample_wav(data, &p.id));
+            for v in &p.voices {
+                let _ = fs::remove_file(sample_wav(data, &v.id));
+            }
+        }
+        keep
+    });
+    s
 }
 
 fn save_store(data: &Path, s: &Store) -> Result<(), String> {
@@ -215,8 +308,8 @@ pub fn cut(x: &[f32], stretches: &[Stretch]) -> Cut {
 }
 
 /// The clips embedded and kept for transcript id, with each speaker's clip
-/// to play; then, where recognizing speakers is on, each saved or
-/// recognized (settle). The transcript's names as that changed them.
+/// to play; then, where recognizing speakers is on, each one recognized
+/// (settle). The transcript's names as that changed them.
 pub fn hear(data: &Path, id: &str, c: Cut, e: &mut Embed) -> Result<Option<Renamed>, String> {
     let mut voices = Vec::new();
     for (n, clips, play) in c.speakers {
@@ -241,65 +334,65 @@ pub fn hear(data: &Path, id: &str, c: Cut, e: &mut Embed) -> Result<Option<Renam
     }
     let _g = LOCK.lock().unwrap();
     save_heard(data, id, &Heard { voices })?;
-    let store = load_store(data);
-    if store.on != Some(true) {
+    if !load_store(data).is_on() {
         return Ok(None);
     }
     settle(data, id)
 }
 
 /// Transcript id's speakers who are no one yet: each one recognized as a
-/// named person, their name given as proposed, or else saved as one of
-/// the Others. Under LOCK. The names as changed, if they did.
+/// person, their name given as recognized; and one named by hand while
+/// recognizing was off saved as who they were named. Under LOCK. The names
+/// as changed, if they did.
 fn settle(data: &Path, id: &str) -> Result<Option<Renamed>, String> {
     let Some(mut h) = load_heard(data, id) else {
         return Ok(None);
     };
+    let mut store = load_store(data);
+    // linked to a person who is no longer saved
+    let gone = |store: &Store, v: &Voice| {
+        v.person
+            .as_ref()
+            .is_some_and(|p| !store.people.iter().any(|q| &q.id == p))
+    };
+    // most transcripts, most times, have no one to settle: their words
+    // need not be read
+    if !h
+        .voices
+        .iter()
+        .any(|v| !v.clips.is_empty() && (gone(&store, v) || (v.person.is_none() && !v.text)))
+    {
+        return Ok(None);
+    }
     let Ok(mut t) = recent::load(data, id) else {
         return Ok(None);
     };
-    let mut store = load_store(data);
-    let mut changed = false;
-    for v in h.voices.iter_mut() {
-        if v.clips.is_empty() {
+    let (mut changed, mut dirty) = (false, false);
+    for v in h.voices.iter_mut().filter(|v| !v.clips.is_empty()) {
+        let name = name_of(&t.names, v.speaker).to_string();
+        if gone(&store, v) {
+            v.person = None;
+            v.proposed = false;
+            v.text = !name.is_empty();
+            dirty = true;
+        }
+        if v.person.is_some() || v.text {
             continue;
         }
-        let named_by_hand = !name_of(&t.names, v.speaker).is_empty() && v.person.is_none();
-        if named_by_hand {
-            // named before recognizing was on: saved as who they were named
-            link_named(
-                data,
-                &mut store,
-                id,
-                v,
-                name_of(&t.names, v.speaker).to_string(),
-            );
-            continue;
-        }
-        let other = v
-            .person
-            .as_ref()
-            .and_then(|p| store.people.iter().find(|q| &q.id == p))
-            .is_none_or(|q| q.name.is_empty());
-        if !other {
-            continue;
-        }
-        if let Some(p) = recognize(&store, v) {
-            let name = store.people[p].name.clone();
-            // an Other of their own, now someone: let go
-            if let Some(o) = v.person.take() {
-                drop_person(data, &mut store, &o);
-            }
+        if !name.is_empty() {
+            link_named(data, &mut store, id, v, &name);
+            dirty = true;
+        } else if let Some(p) = recognize(&store, v) {
             v.person = Some(store.people[p].id.clone());
             v.proposed = true;
-            set_name(&mut t.names, v.speaker, &name);
+            set_name(&mut t.names, v.speaker, &store.people[p].name);
             changed = true;
-        } else if v.person.is_none() {
-            v.person = Some(save_person(data, &mut store, id, v, String::new())?);
         }
     }
-    save_store(data, &store)?;
-    save_heard(data, id, &h)?;
+    if dirty || changed {
+        save_store(data, &store)?;
+        save_heard(data, id, &h)?;
+    }
     if changed {
         recent::replace(data, &t).map_err(said)?;
     }
@@ -333,99 +426,116 @@ fn set_name(names: &mut Vec<String>, n: u32, name: &str) {
     names[n as usize - 1] = name.to_string();
 }
 
-/// The named person v is, by pk_voice_name, among those v was not said not
-/// to be.
+/// Two names of one person: as typed but for case and the space around.
+fn same(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
+/// Later lists' transcripts in place of the same ones' earlier.
+fn merge(out: &mut Vec<Renamed>, more: Vec<Renamed>) {
+    for r in more {
+        out.retain(|o| o.recent != r.recent);
+        out.push(r);
+    }
+}
+
+/// The person v is, by pk_voice_name, among those v was not said not to
+/// be. Each person is matched by the voice saved first: pk_voice_name's
+/// margin is over the next profile, whoever's, so two voices of one person
+/// would each take the other's vote away.
 fn recognize(store: &Store, v: &Voice) -> Option<usize> {
     let dim = v.clips.first()?.len();
-    let cands: Vec<usize> = store
+    let cands: Vec<(usize, &[f32])> = store
         .people
         .iter()
         .enumerate()
-        .filter(|(_, p)| !p.name.is_empty() && !v.not.contains(&p.id) && p.profile.len() == dim)
-        .map(|(i, _)| i)
+        .filter(|(_, p)| !v.not.contains(&p.id))
+        .filter_map(|(i, p)| Some((i, p.voices.first()?.profile.as_slice())))
+        .filter(|(_, f)| f.len() == dim)
         .collect();
-    let profiles: Vec<&[f32]> = cands
-        .iter()
-        .map(|&i| store.people[i].profile.as_slice())
-        .collect();
-    pktito::voice_name(&v.clips, &profiles, dim).map(|k| cands[k])
+    let profiles: Vec<&[f32]> = cands.iter().map(|c| c.1).collect();
+    pktito::voice_name(&v.clips, &profiles, dim).map(|k| cands[k].0)
 }
 
-fn save_person(
-    data: &Path,
-    store: &mut Store,
-    from: &str,
-    v: &Voice,
-    name: String,
-) -> Result<String, String> {
-    let id = loop {
+/// An id no person and no voice has.
+fn fresh_id(store: &Store) -> String {
+    loop {
         let id = recent::new_id();
-        if !store.people.iter().any(|p| p.id == id) {
-            break id;
+        if !store
+            .people
+            .iter()
+            .any(|p| p.id == id || p.voices.iter().any(|s| s.id == id))
+        {
+            return id;
         }
         std::thread::sleep(std::time::Duration::from_millis(1));
-    };
-    let dim = v.clips[0].len();
-    let profile = pktito::voice_profile(&v.clips[..1], dim);
+    }
+}
+
+/// v, speaker of transcript from, as a voice to save: their first clip's
+/// embedding, and their clip to play copied beside the people's.
+fn sample_of(data: &Path, store: &Store, from: &str, v: &Voice) -> Sample {
+    let id = fresh_id(store);
     if v.audio {
-        let dst = person_wav(data, &id);
+        let dst = sample_wav(data, &id);
         if let Some(d) = dst.parent() {
-            fs::create_dir_all(d).map_err(|e| e.to_string())?;
+            let _ = fs::create_dir_all(d);
         }
         let _ = fs::copy(heard_wav(data, from, v.speaker), dst);
     }
-    store.people.push(Person {
-        id: id.clone(),
-        name,
-        profile,
+    Sample {
+        id,
+        profile: pktito::voice_profile(&v.clips[..1], v.clips[0].len()),
         from: from.to_string(),
         speaker: v.speaker,
         made: recent::now(),
-    });
-    Ok(id)
+    }
 }
 
-fn drop_person(data: &Path, store: &mut Store, id: &str) {
-    store.people.retain(|p| p.id != id);
-    let _ = fs::remove_file(person_wav(data, id));
-}
-
-/// v given name by hand: linked to the named person of that name, or the
-/// Other they were saved as given it, or saved anew by it.
-fn link_named(data: &Path, store: &mut Store, from: &str, v: &mut Voice, name: String) {
-    let same = |p: &Person| p.name.trim().to_lowercase() == name.trim().to_lowercase();
-    let was = v.person.take();
-    let was_other = was
-        .as_ref()
-        .and_then(|w| store.people.iter().find(|p| &p.id == w))
-        .is_some_and(|p| p.name.is_empty());
-    if let Some(p) = store.people.iter().find(|p| !p.name.is_empty() && same(p)) {
-        v.person = Some(p.id.clone());
-        if let Some(w) = was.filter(|_| was_other) {
-            drop_person(data, store, &w);
+/// v given name by hand: the person of that name's, and their voice added
+/// to that person's where the rule does not hear v as them already (up to
+/// MAX_VOICES); or a new person's, saved from v. Whoever they were before,
+/// they are not.
+fn link_named(data: &Path, store: &mut Store, from: &str, v: &mut Voice, name: &str) {
+    if let Some(w) = v.person.take() {
+        if !v.not.contains(&w) {
+            v.not.push(w);
         }
-    } else if let Some(w) = was.clone().filter(|_| was_other) {
-        if let Some(p) = store.people.iter_mut().find(|p| p.id == w) {
-            p.name = name;
-        }
-        v.person = Some(w);
-    } else {
-        if let Some(w) = was {
-            // named someone else than the person proposed: not them
-            if !v.not.contains(&w) {
-                v.not.push(w);
-            }
-        }
-        v.person = save_person(data, store, from, v, name).ok();
     }
     v.proposed = false;
+    v.text = false;
+    if let Some(i) = store.people.iter().position(|p| same(&p.name, name)) {
+        let pid = store.people[i].id.clone();
+        v.not.retain(|w| w != &pid);
+        let p = &store.people[i];
+        if recognize(store, v) != Some(i)
+            && p.voices.len() < MAX_VOICES
+            && !p
+                .voices
+                .iter()
+                .any(|s| s.from == from && s.speaker == v.speaker)
+        {
+            let s = sample_of(data, store, from, v);
+            store.people[i].voices.push(s);
+        }
+        v.person = Some(pid);
+    } else {
+        let s = sample_of(data, store, from, v);
+        v.person = Some(s.id.clone());
+        store.people.push(Person {
+            id: s.id.clone(),
+            name: name.trim().to_string(),
+            made: s.made,
+            voices: vec![s],
+        });
+    }
 }
 
 /// The window's names for transcript id, old to new: each speaker renamed
-/// by hand linked to the person of that name (link_named), a speaker whose
-/// name was taken away left as one of the Others. Then the named people
-/// proposed wherever else they are recognized (spread). The transcripts
-/// whose names that changed, this one's left out: the window has it.
+/// by hand saved as, or linked to, the person of that name (renamed_one).
+/// Then the people recognized wherever else they speak (spread). The
+/// transcripts whose names that changed; this one only where its names are
+/// no longer the window's.
 pub fn renamed_by_hand(
     data: &Path,
     id: &str,
@@ -434,44 +544,248 @@ pub fn renamed_by_hand(
 ) -> Result<Vec<Renamed>, String> {
     let _g = LOCK.lock().unwrap();
     let mut store = load_store(data);
-    if store.on != Some(true) {
+    if !store.is_on() {
         return Ok(Vec::new());
     }
+    let Some(h) = load_heard(data, id) else {
+        return Ok(Vec::new());
+    };
+    let changes: Vec<u32> = h
+        .voices
+        .iter()
+        .filter(|v| !v.clips.is_empty() && name_of(old, v.speaker) != name_of(new, v.speaker))
+        .map(|v| v.speaker)
+        .collect();
+    if changes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    for n in changes {
+        let more = renamed_one(data, &mut store, id, n, name_of(new, n))?;
+        merge(&mut out, more);
+    }
+    save_store(data, &store)?;
+    merge(&mut out, spread(data, Some(id))?);
+    out.retain(|r| {
+        r.recent != id
+            || (1..=r.names.len().max(new.len()) as u32)
+                .any(|n| name_of(&r.names, n) != name_of(new, n))
+    });
+    Ok(out)
+}
+
+/// Speaker n of transcript id given the name b by hand ("": none, back to
+/// "Speaker n"). Under LOCK; the store is the caller's to save.
+///
+/// Where one of a person's voices was saved from this very speaker, the
+/// name is that voice's: named again, the person is renamed if this is
+/// their only voice (a spelling put right is not a second person, whose
+/// voice, the same one, would take every vote from the first), and else
+/// the voice goes to the person of the new name; un-named, the voice is
+/// let go, and the person with their last. Anyone else was recognized or
+/// linked: un-named or named another, they are not that person, and are
+/// not proposed as them again.
+fn renamed_one(
+    data: &Path,
+    store: &mut Store,
+    id: &str,
+    n: u32,
+    b: &str,
+) -> Result<Vec<Renamed>, String> {
     let Some(mut h) = load_heard(data, id) else {
         return Ok(Vec::new());
     };
-    let mut any = false;
-    for v in h.voices.iter_mut().filter(|v| !v.clips.is_empty()) {
-        let (a, b) = (name_of(old, v.speaker), name_of(new, v.speaker));
-        if a == b {
-            continue;
-        }
-        any = true;
+    let Some(v) = h.voices.iter_mut().find(|v| v.speaker == n) else {
+        return Ok(Vec::new());
+    };
+    let theirs = |s: &Sample| s.from == id && s.speaker == n;
+    let own = store
+        .people
+        .iter()
+        .position(|p| v.person.as_deref() == Some(p.id.as_str()) && p.voices.iter().any(theirs));
+    let Some(i) = own else {
         if b.is_empty() {
-            // back to "Speaker n": no one named, saved as an Other
             if let Some(w) = v.person.take() {
-                if store.people.iter().any(|p| p.id == w && !p.name.is_empty())
-                    && !v.not.contains(&w)
-                {
+                if !v.not.contains(&w) {
                     v.not.push(w);
                 }
             }
             v.proposed = false;
-            v.person = save_person(data, &mut store, id, v, String::new()).ok();
+            v.text = false;
         } else {
-            link_named(data, &mut store, id, v, b.to_string());
+            link_named(data, store, id, v, b);
         }
+        save_heard(data, id, &h)?;
+        return Ok(Vec::new());
+    };
+    let pid = store.people[i].id.clone();
+    if !b.is_empty() && (store.people[i].voices.len() == 1 || same(&store.people[i].name, b)) {
+        return rename_in(data, store, &pid, b);
     }
-    if !any {
+    let k = store.people[i].voices.iter().position(theirs).unwrap();
+    let s = store.people[i].voices.remove(k);
+    let last = store.people[i].voices.is_empty();
+    v.person = None;
+    v.proposed = false;
+    v.text = false;
+    if b.is_empty() {
+        let _ = fs::remove_file(sample_wav(data, &s.id));
+    } else if let Some(q) = store.people.iter_mut().find(|q| same(&q.name, b)) {
+        v.person = Some(q.id.clone());
+        if q.voices.len() < MAX_VOICES {
+            q.voices.push(s);
+        } else {
+            let _ = fs::remove_file(sample_wav(data, &s.id));
+        }
+    } else {
+        let id = fresh_id(store);
+        v.person = Some(id.clone());
+        store.people.push(Person {
+            id,
+            name: b.trim().to_string(),
+            made: recent::now(),
+            voices: vec![s],
+        });
+    }
+    save_heard(data, id, &h)?;
+    if !last {
         return Ok(Vec::new());
     }
-    save_store(data, &store)?;
-    save_heard(data, id, &h)?;
-    spread(data, Some(id))
+    store.people.retain(|p| p.id != pid);
+    unlink(data, &pid, false)
 }
 
-/// Every transcript's speakers who are no one yet, or one of the Others,
-/// recognized again, as the named people have changed; skip's left out.
+/// Person pid given name: renamed, or, where it is another person's name,
+/// the two made one: the other kept, by their name as it was given first,
+/// with this one's voices after their own (up to MAX_VOICES). Every
+/// speaker linked to pid is theirs, by that name. Under LOCK; the store is
+/// the caller's to save. The transcripts whose speakers that changed.
+fn rename_in(
+    data: &Path,
+    store: &mut Store,
+    pid: &str,
+    name: &str,
+) -> Result<Vec<Renamed>, String> {
+    let Some(i) = store.people.iter().position(|p| p.id == pid) else {
+        return Ok(Vec::new());
+    };
+    let into = store
+        .people
+        .iter()
+        .position(|p| p.id != pid && same(&p.name, name));
+    let (to, name) = match into {
+        Some(_) => {
+            let p = store.people.remove(i);
+            let q = store
+                .people
+                .iter_mut()
+                .find(|q| same(&q.name, name))
+                .unwrap();
+            for s in p.voices {
+                if q.voices.len() < MAX_VOICES {
+                    q.voices.push(s);
+                } else {
+                    let _ = fs::remove_file(sample_wav(data, &s.id));
+                }
+            }
+            (q.id.clone(), q.name.clone())
+        }
+        None => {
+            store.people[i].name = name.trim().to_string();
+            (pid.to_string(), name.trim().to_string())
+        }
+    };
+    let mut out = Vec::new();
+    for item in recent::list(data) {
+        let Some(mut h) = load_heard(data, &item.id) else {
+            continue;
+        };
+        let is = |v: &Voice| v.person.as_deref() == Some(pid);
+        if !h
+            .voices
+            .iter()
+            .any(|v| is(v) || v.not.iter().any(|w| w == pid))
+        {
+            continue;
+        }
+        let mut linked = false;
+        for v in h.voices.iter_mut() {
+            // not the one, not the two
+            for w in v.not.iter_mut().filter(|w| *w == pid) {
+                *w = to.clone();
+            }
+            if is(v) {
+                v.person = Some(to.clone());
+                linked = true;
+            }
+        }
+        save_heard(data, &item.id, &h)?;
+        if !linked {
+            continue;
+        }
+        let Ok(mut t) = recent::load(data, &item.id) else {
+            continue;
+        };
+        for v in h.voices.iter().filter(|v| v.person.as_deref() == Some(&to)) {
+            set_name(&mut t.names, v.speaker, &name);
+        }
+        recent::replace(data, &t).map_err(said)?;
+        out.push(renamed(&item.id, &t.names, &h));
+    }
+    Ok(out)
+}
+
+/// Person pid is no longer saved: the speakers linked to them are no
+/// one's. A name given by hand stays, as text, and so does a recognized
+/// one where keep (Forget, which says the names stay); else a recognized
+/// name goes with the person it came from. Under LOCK. The transcripts
+/// whose names or marks that changed.
+fn unlink(data: &Path, pid: &str, keep: bool) -> Result<Vec<Renamed>, String> {
+    let mut out = Vec::new();
+    for item in recent::list(data) {
+        let Some(mut h) = load_heard(data, &item.id) else {
+            continue;
+        };
+        let is = |v: &Voice| v.person.as_deref() == Some(pid);
+        if !h
+            .voices
+            .iter()
+            .any(|v| is(v) || v.not.iter().any(|w| w == pid))
+        {
+            continue;
+        }
+        let linked = h.voices.iter().any(is);
+        let mut t = match linked {
+            true => recent::load(data, &item.id).ok(),
+            false => None,
+        };
+        let mut shown = false;
+        for v in h.voices.iter_mut() {
+            v.not.retain(|w| w != pid);
+            if !is(v) {
+                continue;
+            }
+            v.person = None;
+            if let Some(t) = t.as_mut() {
+                if v.proposed && !keep {
+                    set_name(&mut t.names, v.speaker, "");
+                }
+                v.text = !name_of(&t.names, v.speaker).is_empty();
+            }
+            shown |= v.proposed;
+            v.proposed = false;
+        }
+        save_heard(data, &item.id, &h)?;
+        if let Some(t) = t.filter(|_| shown) {
+            recent::replace(data, &t).map_err(said)?;
+            out.push(renamed(&item.id, &t.names, &h));
+        }
+    }
+    Ok(out)
+}
+
+/// Every transcript's speakers who are no one yet recognized again, as the
+/// people have changed; skip's left out.
 fn spread(data: &Path, skip: Option<&str>) -> Result<Vec<Renamed>, String> {
     let mut out = Vec::new();
     for item in recent::list(data) {
@@ -485,8 +799,8 @@ fn spread(data: &Path, skip: Option<&str>) -> Result<Vec<Renamed>, String> {
     Ok(out)
 }
 
-/// Turned on or off, as the window's ask was answered. On, every
-/// transcript's speakers already heard are saved and recognized.
+/// Turned on or off, by Saved speakers' checkbox. On, every transcript's
+/// speakers already heard are recognized, and those named meanwhile saved.
 pub fn set_on(data: &Path, on: bool) -> Result<Vec<Renamed>, String> {
     let _g = LOCK.lock().unwrap();
     let mut store = load_store(data);
@@ -498,47 +812,7 @@ pub fn set_on(data: &Path, on: bool) -> Result<Vec<Renamed>, String> {
     spread(data, None)
 }
 
-/// "Not {name}": speaker n of transcript id is not the person proposed;
-/// their name taken away, saved as one of the Others, and recognized again
-/// among the rest. The names as changed.
-pub fn not(data: &Path, id: &str, n: u32) -> Result<Option<Renamed>, String> {
-    let _g = LOCK.lock().unwrap();
-    let Some(mut h) = load_heard(data, id) else {
-        return Ok(None);
-    };
-    let Ok(mut t) = recent::load(data, id) else {
-        return Ok(None);
-    };
-    let Some(v) = h.voices.iter_mut().find(|v| v.speaker == n) else {
-        return Ok(None);
-    };
-    if let Some(w) = v.person.take() {
-        if !v.not.contains(&w) {
-            v.not.push(w);
-        }
-    }
-    v.proposed = false;
-    set_name(&mut t.names, n, "");
-    save_heard(data, id, &h)?;
-    recent::replace(data, &t).map_err(said)?;
-    // recognized again among the rest, or saved as an Other
-    let again = settle(data, id)?;
-    let h = load_heard(data, id).unwrap_or_default();
-    let t = recent::load(data, id).map_err(said)?;
-    Ok(Some(again.unwrap_or_else(|| renamed(id, &t.names, &h))))
-}
-
-/// A proposed name kept: speaker n's no longer marked as proposed.
-pub fn keep(data: &Path, id: &str) -> Result<(), String> {
-    let _g = LOCK.lock().unwrap();
-    let Some(mut h) = load_heard(data, id) else {
-        return Ok(());
-    };
-    h.voices.iter_mut().for_each(|v| v.proposed = false);
-    save_heard(data, id, &h)
-}
-
-/// Which of transcript id's speakers have proposed names.
+/// Which of transcript id's speakers have recognized names.
 pub fn proposed(data: &Path, id: &str) -> Vec<u32> {
     load_heard(data, id)
         .map(|h| {
@@ -551,146 +825,127 @@ pub fn proposed(data: &Path, id: &str) -> Vec<u32> {
         .unwrap_or_default()
 }
 
-/// A person for the Speakers screen.
+/// Which of transcript id's speakers have a clip to play.
+pub fn heard_speakers(data: &Path, id: &str) -> Vec<u32> {
+    load_heard(data, id)
+        .map(|h| {
+            h.voices
+                .iter()
+                .filter(|v| v.audio && heard_wav(data, id, v.speaker).is_file())
+                .map(|v| v.speaker)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A person for Saved speakers.
 #[derive(Clone, Serialize)]
 pub struct Listed {
     pub id: String,
     pub name: String,
-    pub made: u64,
     /// The transcripts on the recent list they speak in.
     pub transcripts: usize,
+    /// Their voices, the one saved first first.
+    pub voices: Vec<ListedVoice>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct ListedVoice {
+    pub id: String,
+    /// Whether its clip is there to play.
     pub audio: bool,
-    /// The file of the transcript they were saved from, while it is on the
-    /// recent list: what an Other is told apart by.
+    /// The file of the transcript it was saved from, while that is on the
+    /// recent list: what one voice of a person is told from another by.
     pub file: String,
 }
 
-/// The people, named first by name, then the Others, newest first; and
-/// whether recognizing is on (None: not asked).
-pub fn list(data: &Path) -> (Option<bool>, Vec<Listed>) {
+/// Whether recognizing is on, and the people, by name.
+pub fn list(data: &Path) -> (bool, Vec<Listed>) {
     let store = load_store(data);
     let items = recent::list(data);
-    let ids: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
-    let heard: Vec<Heard> = ids.iter().filter_map(|i| load_heard(data, i)).collect();
+    let heard: Vec<Heard> = items
+        .iter()
+        .filter_map(|i| load_heard(data, &i.id))
+        .collect();
     let mut out: Vec<Listed> = store
         .people
         .iter()
         .map(|p| Listed {
             id: p.id.clone(),
             name: p.name.clone(),
-            made: p.made,
             transcripts: heard
                 .iter()
                 .filter(|h| h.voices.iter().any(|v| v.person.as_deref() == Some(&p.id)))
                 .count(),
-            audio: person_wav(data, &p.id).is_file(),
-            file: items
+            voices: p
+                .voices
                 .iter()
-                .find(|i| i.id == p.from)
-                .map(|i| i.name.clone())
-                .unwrap_or_default(),
+                .map(|s| ListedVoice {
+                    id: s.id.clone(),
+                    audio: sample_wav(data, &s.id).is_file(),
+                    file: items
+                        .iter()
+                        .find(|i| i.id == s.from)
+                        .map(|i| i.name.clone())
+                        .unwrap_or_default(),
+                })
+                .collect(),
         })
         .collect();
-    out.sort_by(|a, b| match (a.name.is_empty(), b.name.is_empty()) {
-        (false, false) => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
-        (true, true) => b.made.cmp(&a.made),
-        (x, _) => x.cmp(&!x),
-    });
-    (store.on, out)
+    out.sort_by_key(|p| p.name.to_lowercase());
+    (store.is_on(), out)
 }
 
-/// A person renamed on the Speakers screen (an Other named), and every
-/// transcript where they are named or proposed given the new name; then
-/// the named people recognized again elsewhere. To another person's name,
-/// the two are one: the other kept, this one's speakers moved to them.
+/// A person renamed in Saved speakers, and every transcript where they
+/// speak given the new name; to another person's name, the two are one
+/// (rename_in). Then the people recognized again elsewhere.
 pub fn rename_person(data: &Path, pid: &str, name: &str) -> Result<Vec<Renamed>, String> {
     let _g = LOCK.lock().unwrap();
-    let mut store = load_store(data);
-    let mut name = name.trim().to_string();
-    let Some(i) = store.people.iter().position(|p| p.id == pid) else {
+    if name.trim().is_empty() {
         return Ok(Vec::new());
-    };
-    let into = store
-        .people
-        .iter()
-        .find(|p| p.id != pid && !p.name.is_empty() && p.name.to_lowercase() == name.to_lowercase())
-        .map(|p| (p.id.clone(), p.name.clone()));
-    let to = match into {
-        // their name as it was given first
-        Some((o, n)) => {
-            drop_person(data, &mut store, pid);
-            name = n;
-            o
-        }
-        None => {
-            store.people[i].name = name.clone();
-            pid.to_string()
-        }
-    };
+    }
+    let mut store = load_store(data);
+    let mut out = rename_in(data, &mut store, pid, name)?;
     save_store(data, &store)?;
-    let mut out = Vec::new();
-    for item in recent::list(data) {
-        let Some(mut h) = load_heard(data, &item.id) else {
-            continue;
-        };
-        let Ok(mut t) = recent::load(data, &item.id) else {
-            continue;
-        };
-        let mut changed = false;
-        for v in h.voices.iter_mut() {
-            if v.person.as_deref() == Some(pid) {
-                v.person = Some(to.clone());
-                if !name.is_empty() {
-                    set_name(&mut t.names, v.speaker, &name);
-                    changed = true;
-                }
-            }
-        }
-        if changed {
-            save_heard(data, &item.id, &h)?;
-            recent::replace(data, &t).map_err(said)?;
-            out.push(renamed(&item.id, &t.names, &h));
-        }
-    }
-    let more = spread(data, None)?;
-    for r in more {
-        out.retain(|o| o.recent != r.recent);
-        out.push(r);
-    }
+    merge(&mut out, spread(data, None)?);
     Ok(out)
 }
 
-/// A person let go: their clip and profile; the speakers they were linked
-/// to keep the names they have, as text, and are no one's.
-pub fn delete_person(data: &Path, pid: &str) -> Result<(), String> {
+/// A person forgotten: their voices and clips; the speakers they were
+/// linked to keep the names they have, as text, and are no one's. The
+/// transcripts whose marks that changed.
+pub fn delete_person(data: &Path, pid: &str) -> Result<Vec<Renamed>, String> {
     let _g = LOCK.lock().unwrap();
     let mut store = load_store(data);
-    drop_person(data, &mut store, pid);
-    save_store(data, &store)?;
-    for item in recent::list(data) {
-        if let Some(mut h) = load_heard(data, &item.id) {
-            let mut changed = false;
-            for v in h.voices.iter_mut() {
-                if v.person.as_deref() == Some(pid) {
-                    v.person = None;
-                    v.proposed = false;
-                    changed = true;
-                }
-                if let Some(k) = v.not.iter().position(|w| w == pid) {
-                    v.not.remove(k);
-                    changed = true;
-                }
-            }
-            if changed {
-                save_heard(data, &item.id, &h)?;
-            }
+    for p in store.people.iter().filter(|p| p.id == pid) {
+        for s in &p.voices {
+            let _ = fs::remove_file(sample_wav(data, &s.id));
         }
     }
-    Ok(())
+    store.people.retain(|p| p.id != pid);
+    save_store(data, &store)?;
+    unlink(data, pid, true)
+}
+
+/// One voice of a person's several let go, with its clip: the undo for two
+/// people made one who were not. Their last voice stays; Forget is for
+/// the person.
+pub fn remove_voice(data: &Path, pid: &str, voice: &str) -> Result<(), String> {
+    let _g = LOCK.lock().unwrap();
+    let mut store = load_store(data);
+    let Some(p) = store.people.iter_mut().find(|p| p.id == pid) else {
+        return Ok(());
+    };
+    if p.voices.len() < 2 || !p.voices.iter().any(|s| s.id == voice) {
+        return Ok(());
+    }
+    p.voices.retain(|s| s.id != voice);
+    let _ = fs::remove_file(sample_wav(data, voice));
+    save_store(data, &store)
 }
 
 /// Every saved voice let go: the people, and each transcript's clips and
-/// embeddings. Whether recognizing is on stays as it was answered.
+/// embeddings. Whether recognizing is on stays as it was.
 pub fn delete_all(data: &Path) -> Result<(), String> {
     let _g = LOCK.lock().unwrap();
     let on = load_store(data).on;
@@ -807,7 +1062,6 @@ mod tests {
         let m = pktito::Model::load(Path::new(&get("PKTITO_EMBEDDER"))).unwrap();
         let mut e = Embed::new(&m, 2).unwrap();
         let data = tmp("two");
-        set_on(&data, true).unwrap();
         let (a, b) = (get("VOICES_A"), get("VOICES_B"));
         let (xa, sa) = read(&a);
         transcript(&data, "1", &a, 8);
@@ -823,11 +1077,7 @@ mod tests {
         let r = hear(&data, "2", cut(&xb, &sb), &mut e).unwrap();
         println!("B: {:?}", r.map(|r| (r.names, r.proposed)));
         let s = load_store(&data);
-        println!(
-            "saved: {} named, {} others",
-            s.people.iter().filter(|p| !p.name.is_empty()).count(),
-            s.people.iter().filter(|p| p.name.is_empty()).count()
-        );
+        println!("saved: {} people", s.people.len());
         let _ = fs::remove_dir_all(&data);
     }
 
@@ -872,133 +1122,283 @@ mod tests {
         d
     }
 
-    /// Named in one transcript, proposed in the next; "Not" takes the
-    /// name away for good, and the speaker is saved as an Other.
+    /// Transcript id on the recent list with these speakers heard.
+    fn heard(data: &Path, id: &str, voices: Vec<Voice>) {
+        transcript(data, id, &format!("/{id}.wav"), voices.len() as u32);
+        save_heard(data, id, &Heard { voices }).unwrap();
+    }
+
+    /// The window's part of a rename: the names kept with the transcript,
+    /// then told here.
+    fn rename(data: &Path, id: &str, new: &[&str]) -> Vec<Renamed> {
+        let mut t = recent::load(data, id).unwrap();
+        let old = t.names.clone();
+        t.names = new.iter().map(|s| s.to_string()).collect();
+        recent::replace(data, &t).unwrap();
+        renamed_by_hand(data, id, &old, &t.names).unwrap()
+    }
+
+    fn names(data: &Path, id: &str) -> Vec<String> {
+        recent::load(data, id).unwrap().names
+    }
+
+    fn voice_of(data: &Path, id: &str, n: u32) -> Voice {
+        let h = load_heard(data, id).unwrap();
+        h.voices.into_iter().find(|v| v.speaker == n).unwrap()
+    }
+
+    fn settled(data: &Path, id: &str) -> Option<Renamed> {
+        let _g = LOCK.lock().unwrap();
+        settle(data, id).unwrap()
+    }
+
+    /// Nothing asked: named in one transcript, recognized in the next. No
+    /// one is saved until named. A recognized name taken away is not given
+    /// again, and the speaker named someone else is that person.
     #[test]
-    fn named_then_proposed_then_not() {
+    fn named_then_recognized_then_corrected() {
         let data = tmp("flow");
-        transcript(&data, "1", "/a.wav", 2);
-        save_heard(
-            &data,
-            "1",
-            &Heard {
-                voices: vec![voice(1, 0), voice(2, 1)],
-            },
-        )
-        .unwrap();
-        set_on(&data, true).unwrap();
-        // both saved as Others
-        assert_eq!(load_store(&data).people.len(), 2);
-        let names = vec!["Kara".to_string(), String::new()];
-        renamed_by_hand(&data, "1", &[String::new(), String::new()], &names).unwrap();
+        heard(&data, "1", vec![voice(1, 0), voice(2, 1)]);
+        assert!(settled(&data, "1").is_none());
+        assert!(
+            load_store(&data).people.is_empty(),
+            "no one named, no one saved"
+        );
+        rename(&data, "1", &["Kara", ""]);
         let s = load_store(&data);
-        assert_eq!(s.people.len(), 2, "the Other named, not a new person");
-        assert!(s.people.iter().any(|p| p.name == "Kara"));
-        let mut t = recent::load(&data, "1").unwrap();
-        t.names = names;
-        recent::replace(&data, &t).unwrap();
+        assert_eq!(s.people.len(), 1);
+        assert_eq!(
+            (s.people[0].name.as_str(), s.people[0].voices.len()),
+            ("Kara", 1)
+        );
+        let kara = s.people[0].id.clone();
 
         // a second transcript: speaker 2 is Kara's voice, speaker 1 a stranger
-        transcript(&data, "2", "/b.wav", 2);
-        save_heard(
-            &data,
-            "2",
-            &Heard {
-                voices: vec![voice(1, 3), voice(2, 0)],
-            },
-        )
-        .unwrap();
-        let r = {
-            let _g = LOCK.lock().unwrap();
-            settle(&data, "2").unwrap().unwrap()
-        };
+        heard(&data, "2", vec![voice(1, 3), voice(2, 0)]);
+        let r = settled(&data, "2").unwrap();
         assert_eq!(r.names, vec!["".to_string(), "Kara".to_string()]);
         assert_eq!(r.proposed, vec![2]);
         assert_eq!(proposed(&data, "2"), vec![2]);
 
-        // Not Kara: no name, not proposed again, saved as an Other
-        let r = not(&data, "2", 2).unwrap().unwrap();
-        assert_eq!(name_of(&r.names, 2), "");
-        assert!(r.proposed.is_empty());
-        let h = load_heard(&data, "2").unwrap();
-        let v = h.voices.iter().find(|v| v.speaker == 2).unwrap();
-        let kara = load_store(&data)
-            .people
-            .iter()
-            .find(|p| p.name == "Kara")
-            .unwrap()
-            .id
-            .clone();
-        assert_eq!(v.not, vec![kara]);
-        assert!(v.person.is_some());
-        let _ = fs::remove_dir_all(&data);
-    }
+        // the name emptied: "Speaker 2" again, and not Kara for good
+        assert!(rename(&data, "2", &["", ""]).is_empty());
+        let v = voice_of(&data, "2", 2);
+        assert_eq!(
+            (v.person, v.proposed, v.not),
+            (None, false, vec![kara.clone()])
+        );
+        assert!(settled(&data, "2").is_none());
+        assert_eq!(names(&data, "2"), vec!["", ""]);
+        assert_eq!(load_store(&data).people.len(), 1, "Kara is still saved");
 
-    /// Off, or not yet asked, nothing is saved.
-    #[test]
-    fn nothing_saved_unasked() {
-        let data = tmp("off");
-        transcript(&data, "1", "/a.wav", 1);
-        save_heard(
-            &data,
-            "1",
-            &Heard {
-                voices: vec![voice(1, 0)],
-            },
-        )
-        .unwrap();
-        let r = renamed_by_hand(&data, "1", &[String::new()], &["Kara".into()]).unwrap();
-        assert!(r.is_empty());
-        assert!(load_store(&data).people.is_empty());
-        set_on(&data, false).unwrap();
-        assert!(load_store(&data).people.is_empty());
-        let _ = fs::remove_dir_all(&data);
-    }
-
-    /// Renamed on the Speakers screen, every transcript they are in says
-    /// so; to another person's name, the two are one.
-    #[test]
-    fn renamed_person_renames_transcripts() {
-        let data = tmp("rename");
-        transcript(&data, "1", "/a.wav", 1);
-        save_heard(
-            &data,
-            "1",
-            &Heard {
-                voices: vec![voice(1, 0)],
-            },
-        )
-        .unwrap();
-        transcript(&data, "2", "/b.wav", 1);
-        save_heard(
-            &data,
-            "2",
-            &Heard {
-                voices: vec![voice(1, 1)],
-            },
-        )
-        .unwrap();
-        set_on(&data, true).unwrap();
+        // named someone else: a person of their own
+        rename(&data, "2", &["", "Ed"]);
         let s = load_store(&data);
         assert_eq!(s.people.len(), 2);
-        let other = s.people.iter().find(|p| p.from == "2").unwrap().id.clone();
-        let r = rename_person(&data, &other, "Scott").unwrap();
+        let v = voice_of(&data, "2", 2);
+        assert_eq!(
+            v.person.as_deref(),
+            s.people
+                .iter()
+                .find(|p| p.name == "Ed")
+                .map(|p| p.id.as_str())
+        );
+        assert_eq!(v.not, vec![kara]);
+        let _ = fs::remove_dir_all(&data);
+    }
+
+    /// Turned off, nothing is saved; turned on again, the speakers named
+    /// meanwhile are.
+    #[test]
+    fn off_saves_nothing() {
+        let data = tmp("off");
+        set_on(&data, false).unwrap();
+        heard(&data, "1", vec![voice(1, 0)]);
+        assert!(rename(&data, "1", &["Kara"]).is_empty());
+        assert!(load_store(&data).people.is_empty());
+        assert!(!list(&data).0);
+        set_on(&data, true).unwrap();
+        let s = load_store(&data);
+        assert_eq!(s.people.len(), 1);
+        assert_eq!(s.people[0].name, "Kara");
+        let _ = fs::remove_dir_all(&data);
+    }
+
+    /// The speaker a person was saved from, named again: the person is
+    /// renamed, wherever they were recognized, and is not two people of
+    /// one voice. Un-named, the person goes, and the names recognized from
+    /// them.
+    #[test]
+    fn a_name_put_right_renames_the_person() {
+        let data = tmp("spelling");
+        heard(&data, "1", vec![voice(1, 0)]);
+        heard(&data, "2", vec![voice(1, 0)]);
+        let r = rename(&data, "1", &["Scot"]);
+        assert_eq!(r.len(), 1, "recognized in the other transcript");
+        assert_eq!(names(&data, "2"), vec!["Scot"]);
+        let r = rename(&data, "1", &["Scott"]);
+        let s = load_store(&data);
+        assert_eq!(s.people.len(), 1);
+        assert_eq!(s.people[0].name, "Scott");
+        assert_eq!(names(&data, "2"), vec!["Scott"]);
+        assert_eq!(
+            r.iter().map(|r| r.recent.as_str()).collect::<Vec<_>>(),
+            vec!["2"]
+        );
+        assert_eq!(proposed(&data, "2"), vec![1], "still marked as recognized");
+
+        let r = rename(&data, "1", &[""]);
+        assert!(load_store(&data).people.is_empty());
+        assert_eq!(names(&data, "2"), vec![""]);
         assert_eq!(r.len(), 1);
-        assert_eq!(recent::load(&data, "2").unwrap().names, vec!["Scott"]);
-        let first = load_store(&data)
+        assert!(r[0].proposed.is_empty());
+        let _ = fs::remove_dir_all(&data);
+    }
+
+    /// A speaker the rule did not recognize, given a saved person's name:
+    /// one more voice of that person, up to MAX_VOICES; a recognized
+    /// speaker adds none.
+    #[test]
+    fn a_saved_name_adds_a_voice() {
+        let data = tmp("several");
+        heard(&data, "1", vec![voice(1, 0)]);
+        rename(&data, "1", &["Kara"]);
+        heard(&data, "2", vec![voice(1, 0)]);
+        assert!(settled(&data, "2").is_some());
+        assert_eq!(load_store(&data).people[0].voices.len(), 1);
+        for (id, k) in [("3", 1), ("4", 2), ("5", 3), ("6", 4), ("7", 6), ("8", 7)] {
+            heard(&data, id, vec![voice(1, k)]);
+            assert!(settled(&data, id).is_none(), "another voice: no one");
+            rename(&data, id, &["kara"]);
+            assert_eq!(
+                voice_of(&data, id, 1).person,
+                Some(load_store(&data).people[0].id.clone())
+            );
+        }
+        let s = load_store(&data);
+        assert_eq!(s.people.len(), 1);
+        assert_eq!(s.people[0].voices.len(), MAX_VOICES);
+        let (on, l) = list(&data);
+        assert!(on);
+        assert_eq!((l[0].transcripts, l[0].voices.len()), (8, MAX_VOICES));
+
+        // one voice of several, named someone else: the voice goes with it
+        rename(&data, "3", &["Ed"]);
+        let s = load_store(&data);
+        assert_eq!(s.people.len(), 2);
+        let ed = s.people.iter().find(|p| p.name == "Ed").unwrap();
+        assert_eq!((ed.voices.len(), ed.voices[0].from.as_str()), (1, "3"));
+        assert_eq!(
+            s.people
+                .iter()
+                .find(|p| p.name == "Kara")
+                .unwrap()
+                .voices
+                .len(),
+            MAX_VOICES - 1
+        );
+
+        // and a voice removed in Saved speakers; the last one stays
+        let kara = s.people.iter().find(|p| p.name == "Kara").unwrap();
+        remove_voice(&data, &kara.id, &kara.voices[1].id).unwrap();
+        remove_voice(&data, &ed.id, &ed.voices[0].id).unwrap();
+        let s = load_store(&data);
+        assert_eq!(
+            s.people.iter().map(|p| p.voices.len()).sum::<usize>(),
+            MAX_VOICES - 2 + 1
+        );
+        let _ = fs::remove_dir_all(&data);
+    }
+
+    /// Renamed in Saved speakers, every transcript they are in says so; to
+    /// another person's name, the two are one, with the voices of both.
+    /// Forgotten, the names stay and no one is saved from them again.
+    #[test]
+    fn renamed_merged_forgotten() {
+        let data = tmp("rename");
+        heard(&data, "1", vec![voice(1, 0)]);
+        heard(&data, "2", vec![voice(1, 1)]);
+        rename(&data, "1", &["Scott"]);
+        rename(&data, "2", &["Scott (ad)"]);
+        let s = load_store(&data);
+        assert_eq!(s.people.len(), 2);
+        let ad = s
             .people
             .iter()
-            .find(|p| p.from == "1")
+            .find(|p| p.name == "Scott (ad)")
             .unwrap()
             .id
             .clone();
-        rename_person(&data, &first, "scott").unwrap();
+        let r = rename_person(&data, &ad, "Scott G").unwrap();
+        assert_eq!(r.len(), 1);
+        assert_eq!(names(&data, "2"), vec!["Scott G"]);
+        rename_person(&data, &ad, "scott").unwrap();
         let s = load_store(&data);
         assert_eq!(s.people.len(), 1, "two people of one name are one");
-        assert_eq!(recent::load(&data, "1").unwrap().names, vec!["Scott"]);
+        assert_eq!(s.people[0].voices.len(), 2);
+        assert_eq!(names(&data, "2"), vec!["Scott"], "by the name given first");
+        assert_eq!(voice_of(&data, "2", 1).person, Some(s.people[0].id.clone()));
+
+        let pid = s.people[0].id.clone();
+        delete_person(&data, &pid).unwrap();
+        assert!(load_store(&data).people.is_empty());
+        assert_eq!(names(&data, "1"), vec!["Scott"]);
+        assert!(voice_of(&data, "1", 1).text);
+        // the people changing elsewhere does not save Scott again
+        heard(&data, "3", vec![voice(1, 2)]);
+        rename(&data, "3", &["Ed"]);
+        let s = load_store(&data);
+        assert_eq!(s.people.len(), 1);
+        assert_eq!(s.people[0].name, "Ed");
+
         delete_all(&data).unwrap();
         assert!(load_store(&data).people.is_empty());
-        assert_eq!(load_store(&data).on, Some(true));
+        assert!(!has_heard(&data, "1"));
+        let _ = fs::remove_dir_all(&data);
+    }
+
+    /// index.json as the builds before 2026-12-04 wrote it: a person one
+    /// voice, the Others saved beside them, the question answered.
+    #[test]
+    fn the_store_before_several_voices() {
+        let data = tmp("before");
+        heard(&data, "1", vec![voice(1, 0), voice(2, 1)]);
+        let mut h = load_heard(&data, "1").unwrap();
+        h.voices[0].person = Some("100".into());
+        h.voices[1].person = Some("200".into());
+        save_heard(&data, "1", &h).unwrap();
+        let mut t = recent::load(&data, "1").unwrap();
+        t.names = vec!["Kara".into(), String::new()];
+        recent::replace(&data, &t).unwrap();
+        let old = serde_json::json!({
+            "on": true,
+            "people": [
+                {"id": "100", "name": "Kara", "profile": near(0, 0.9), "from": "1", "speaker": 1, "made": 5},
+                {"id": "200", "name": "", "profile": near(1, 0.9), "from": "1", "speaker": 2, "made": 6},
+            ],
+        });
+        write(&root(&data).join("index.json"), old.to_string().as_bytes()).unwrap();
+        fs::create_dir_all(root(&data).join("people")).unwrap();
+        fs::write(sample_wav(&data, "200"), b"x").unwrap();
+
+        let s = load_store(&data);
+        assert!(s.is_on());
+        assert_eq!(s.people.len(), 1, "the Other is let go");
+        assert!(!sample_wav(&data, "200").exists());
+        let p = &s.people[0];
+        assert_eq!(
+            (p.id.as_str(), p.voices.len(), p.voices[0].id.as_str()),
+            ("100", 1, "100")
+        );
+        assert_eq!(
+            (p.voices[0].from.as_str(), p.voices[0].speaker, p.made),
+            ("1", 1, 5)
+        );
+        // the Other's speaker is no one, and can be named
+        assert!(settled(&data, "1").is_none());
+        assert_eq!(voice_of(&data, "1", 2).person, None);
+        rename(&data, "1", &["Kara", "Ed"]);
+        assert_eq!(load_store(&data).people.len(), 2);
         let _ = fs::remove_dir_all(&data);
     }
 

@@ -2065,25 +2065,55 @@ html:not([data-chrome="win"]) .pk-head > #stop {
   margin-top: var(--space-2);
 }
 
-/* Saved speakers: Manage models' rows, each with Play before its name;
-   the Others under a heading that opens them; Delete all and the switch
-   at the foot */
+/* Saved speakers: what it is for, a search once the people are many,
+   Manage models' rows, each with Play before the name and a menu after;
+   at the foot, across a rule, whether speakers are recognized and Forget
+   all */
+.pk-voices-intro {
+  margin: 0 0 var(--space-3);
+}
+.pk-voices-search {
+  width: 100%;
+  margin-bottom: var(--space-2);
+}
+.pk-voices li[hidden] {
+  display: none;
+}
 .pk-voices .pk-field {
   width: 100%;
 }
-/* Play at a row's size, not the transport's */
+/* Play, and a row's menu, at a row's size, not the transport's */
 .pk-voices .pk-btn-ico svg {
   width: 16px;
   height: 16px;
 }
-.pk-voices-others {
-  margin-top: var(--space-3);
+.pk-voices-hint:empty {
+  display: none;
 }
 .pk-voices-foot {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
   gap: var(--space-3);
   margin-top: var(--space-4);
+  border-top: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+  padding-top: var(--space-3);
+}
+.pk-voices-foot .pk-check {
+  padding-left: 0;
+}
+/* one person's voices: back to the people, then who */
+.pk-voices-back {
+  gap: 4px;
+  margin: 0 0 var(--space-2) -8px;
+}
+.pk-voices-back svg {
+  width: 16px;
+  height: 16px;
+}
+.pk-voices-who {
+  margin: var(--space-2) 0 var(--space-1);
 }
 
 /* ------------------------------------------------- under the strip -- */
@@ -2165,8 +2195,8 @@ html:not([data-chrome="win"]) .pk-head > #stop {
     display: none;
   }
 }
-/* names recognized from other transcripts: a line under the strip, each
-   name in its speaker's mark with its Not, and Keep at the end */
+/* what a recognized name's mark means: a line under the strip, the first
+   time one is, with Saved speakers and Got it at its end */
 .pk-recognized {
   display: flex;
   flex-wrap: wrap;
@@ -2177,19 +2207,105 @@ html:not([data-chrome="win"]) .pk-head > #stop {
 .pk-recognized[hidden] {
   display: none;
 }
-.pk-rec {
+.pk-recd-line {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-}
-.pk-rec-name {
-  font: 500 13px/16px var(--font-sans);
-  white-space: nowrap;
+  gap: 6px;
 }
 .pk-rec-btn {
   min-height: 28px;
   padding: 4px 8px;
   font-size: 13px;
+}
+/* the mark of a recognized name: a small star after it, in the name's
+   colour and lighter than it */
+.pk-ico.pk-recd {
+  width: 11px;
+  height: 11px;
+  fill: currentColor;
+  stroke: none;
+  opacity: 0.55;
+}
+.pk-recd-w {
+  display: inline-flex;
+  margin-left: 4px;
+  vertical-align: 1px;
+}
+/* in the speakers' menu a row is the name, which finds them, and a pencil
+   for their card */
+.pk-mi-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.pk-mi-row .pk-mi {
+  flex: 1;
+  min-width: 0;
+}
+.pk-mi-edit {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+}
+.pk-mi-edit svg {
+  width: 16px;
+  height: 16px;
+}
+/* a speaker's card: whose it is; Play and the name on one line; the names
+   like the one typed under it, each with where it is from at its end */
+.pk-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pk-card-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 4px 0;
+  min-width: 260px;
+}
+.pk-card-row .pk-field {
+  flex: 1;
+  min-width: 0;
+}
+.pk-card-row .pk-btn-ico {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+}
+.pk-card-row .pk-btn-ico[hidden] {
+  display: none;
+}
+.pk-card-row .pk-btn-ico svg {
+  width: 16px;
+  height: 16px;
+}
+.pk-card-sugg {
+  margin-top: 6px;
+}
+.pk-card-sugg:empty {
+  display: none;
+}
+.pk-card-sugg .pk-mi {
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+.pk-card-sugg .pk-mi .pk-mi-who {
+  flex: 1;
+  min-width: 0;
+}
+.pk-card-sugg .pk-mi small {
+  flex: none;
+  margin-left: 12px;
+  color: var(--ink-muted);
+  font: 400 12px/1.5 var(--font-sans);
+  white-space: nowrap;
 }
 /* the header's Speakers button: its check and its menu's arrow at the
    size of Save as's arrow */

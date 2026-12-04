@@ -768,6 +768,10 @@ pub struct Prefs {
     /// menu, and eight of them were two lines of a 680 px window (Peter,
     /// 2026-11-21).
     pub names: bool,
+    /// What a recognized name's mark means has been read: the line that
+    /// says so under the strip, the first time a name is recognized, was
+    /// closed (app.js, voicesShown).
+    pub recognized_seen: bool,
 }
 
 impl Default for Prefs {
@@ -783,6 +787,7 @@ impl Default for Prefs {
             side: 0.0,
             speakers: true,
             names: false,
+            recognized_seen: false,
         }
     }
 }

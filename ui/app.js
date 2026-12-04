@@ -134,6 +134,13 @@ const ICON = {
     '<circle cx="9" cy="7" r="4"/><path d="M3 21v-2a4 4 0 0 1 4-4h4"/>' +
       '<path d="M19.5 12.5a1.77 1.77 0 1 1 2.5 2.5L15.5 21.5 12 22.5l1-3.5z"/>',
   ),
+  dots: svg(
+    '<circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/>',
+  ),
+  spark: svg(
+    '<path d="M12 2l2.6 7.4L22 12l-7.4 2.6L12 22l-2.6-7.4L2 12l7.4-2.6z"/>',
+    "pk-ico pk-recd",
+  ),
   play: svg(
     '<polygon points="6 3 20 12 6 21 6 3"/>',
     "pk-ico pk-ico-20 pk-ico-fill",
@@ -3663,12 +3670,25 @@ function turnAt(f, i, alone = false) {
 }
 /* a turn's name, its words a whole match (data-at, data-end: app.css,
    .pk-hit) while its speaker is found (markNames) */
+/* A name recognized from another transcript (voices.rs) has a small mark
+   after it, where the speakers are listed, in the Speakers menu and the
+   legend, and at their first turn alone: at every turn it was 183 marks in
+   one transcript (Peter, 2026-12-04). The words of it are the mark's tip
+   and, for a reader of the screen, part of the name (recdName). */
+const isRecd = (f, n) => (f.proposed || []).includes(n);
+const recd = (f, n) =>
+  isRecd(f, n)
+    ? `<span class="pk-recd-w" title="${esc(t("voices.recd_tip"))}">${ICON.spark}</span>`
+    : "";
+const recdName = (f, n) =>
+  isRecd(f, n) ? t("voices.recd_name", { name: nameOf(f, n) }) : nameOf(f, n);
 const nameBtn = (f, i) => {
   const n = f.segments[i].speaker,
-    name = nameOf(f, n);
+    name = nameOf(f, n),
+    first = isRecd(f, n) && f.segments.findIndex((g) => g.speaker === n) === i;
   return (
     `<button class="pk-speaker" type="button" data-turn="${i}" aria-haspopup="menu" aria-expanded="false" ` +
-    `aria-label="${esc(t("speakers.name_label", { name }))}"><span data-at data-end>${esc(name)}:</span></button>`
+    `aria-label="${esc(t("speakers.name_label", { name: first ? recdName(f, n) : name }))}"><span data-at data-end>${esc(name)}:</span>${first ? recd(f, n) : ""}</button>`
   );
 };
 /* A sentence's speaker, its mark on its turn's line: a
@@ -3786,7 +3806,7 @@ function updateSpeakers(f, review) {
     : running
       ? t(f.diarizing ? "speakers.stop" : "speakers.show")
       : t(n > 0 ? "speakers.show" : "speakers.find");
-  // names proposed from other transcripts, each with its Not (voicesShown)
+  // what a recognized name's mark means, until that was read (voicesShown)
   voicesShown(f, offer && !running && spkShown(f));
   // the names once it is done: renamed while it runs, a name would have
   // to follow the turns as they come
@@ -3795,7 +3815,7 @@ function updateSpeakers(f, review) {
   // the button is one of the header's, which Find's place is by
   placeFind();
   const chip = (x) =>
-    `<button class="pk-chip" type="button" data-s="${x}" aria-pressed="${x === who}" title="${esc(t("speakers.chip_tip"))}" aria-label="${esc(t("speakers.chip_label", { name: nameOf(f, x) }))}">${markHtml(x)}${esc(nameOf(f, x))}</button>`;
+    `<button class="pk-chip" type="button" data-s="${x}" aria-pressed="${x === who}" title="${esc(t("speakers.chip_tip"))}" aria-label="${esc(t("speakers.chip_label", { name: recdName(f, x) }))}">${markHtml(x)}${esc(nameOf(f, x))}${recd(f, x)}</button>`;
   // the (i) wraps with the last name, never on a line of its own
   $("chips").innerHTML = on
     ? present(f)
@@ -3815,8 +3835,11 @@ const spkMenu = (f) =>
 
 /* The speakers' menu: Hide speakers; each speaker's mark and name, which
    finds where they speak as a name over the transcript does, the one found
-   checked; with all 8 in use what the (i) after the names says; and
-   whether the names stay over the transcript. */
+   checked, and at the row's end a pencil for their card (openCard), where
+   they are named: from a turn's name alone, naming eight speakers was
+   eight hunts for a turn of each (Peter, 2026-12-04); with all 8 in use
+   what the (i) after the names says; whether the names stay over the
+   transcript; and Saved speakers. */
 function speakersMenu(f, anchor, keys) {
   const all = present(f);
   const html =
@@ -3825,8 +3848,9 @@ function speakersMenu(f, anchor, keys) {
     all
       .map(
         (x) =>
-          `<button class="pk-mi" type="button" role="menuitemradio" aria-checked="${x === who}" data-s="${x}" ` +
-          `aria-label="${esc(t("speakers.chip_label", { name: nameOf(f, x) }))}"><span class="pk-mi-who">${markHtml(x)}${esc(nameOf(f, x))}</span>${x === who ? ICON.check : ""}</button>`,
+          `<div class="pk-mi-row"><button class="pk-mi" type="button" role="menuitemradio" aria-checked="${x === who}" data-s="${x}" ` +
+          `aria-label="${esc(t("speakers.chip_label", { name: recdName(f, x) }))}"><span class="pk-mi-who">${markHtml(x)}${esc(nameOf(f, x))}${recd(f, x)}</span>${x === who ? ICON.check : ""}</button>` +
+          `<button class="pk-btn pk-btn-ghost pk-btn-ico pk-mi-edit" type="button" data-card="${x}" title="${esc(t("speakers.rename", { name: nameOf(f, x) }))}" aria-label="${esc(t("speakers.rename", { name: nameOf(f, x) }))}">${ICON.who}</button></div>`,
       )
       .join("") +
     (all.length >= SPEAKERS
@@ -3848,6 +3872,11 @@ function speakersMenu(f, anchor, keys) {
       if (e.target.closest("[data-voices]")) {
         closeMenu();
         return openVoices(anchor);
+      }
+      const c = e.target.closest("[data-card]");
+      if (c) {
+        closeMenu();
+        return openCard(anchor, f, Number(c.dataset.card));
       }
       const b = e.target.closest("[data-s]");
       if (!b) return;
@@ -4120,47 +4149,27 @@ async function findSpeakers(f) {
    and the bar's stretches since the last */
 /* ------------------------------------------------------------ voices -- */
 
-/* Speakers recognized across recordings (main.rs, voices.rs; PKT-48):
-   asked once, at the first rename, whether to; then every speaker is
-   saved, an Other until named, and a speaker in a new transcript whose
-   voice is a named person's is given their name outright, with a Not
-   beside it (Peter, 2026-11-23: one ask, no decisions after it but the
-   corrections). How a voice is matched is the engine's, and no word here
-   names it. */
-let voicesOn = null; // null until asked, then the answer (st.voices)
-let voicesAsking = false;
+/* Speakers recognized across recordings (main.rs, voices.rs; PKT-48): a
+   speaker named in one transcript is saved with their voice, and given
+   their name in the next where they speak, with a small mark by it
+   (recd). Nothing is asked first and nothing confirmed after (Peter,
+   2026-12-04, with 24 podcasts: the question at the first rename read as
+   "the Legal Department wants me to agree to something", and the line of
+   Not and Keep under every transcript as "ceremonial"): a name that is
+   wrong is renamed, as any name is, and that is the correction. Turned off
+   in Saved speakers, where the people are. How a voice is matched is the
+   engine's, and no word here names it. */
 
 async function voicesLoad() {
   if (!st || !st.voices) return null;
   try {
-    const v = await invoke("voices_list");
-    voicesOn = v.on;
-    return v;
+    return await invoke("voices_list");
   } catch (e) {
     return null;
   }
 }
 
-/* the first rename's question, once: yes or no, it isn't asked again; the
-   Saved speakers sheet turns it on or off after */
-async function voicesAsk() {
-  if (!st.voices || voicesAsking) return;
-  if (voicesOn === null) await voicesLoad();
-  if (voicesOn !== null) return;
-  voicesAsking = true;
-  const yes = await ask(
-    t("voices.ask_title"),
-    t("voices.ask_about"),
-    t("voices.ask_yes"),
-    null,
-    { safe: true, no: t("voices.ask_no") },
-  );
-  voicesAsking = false;
-  voicesOn = yes;
-  invoke("voices_on", { on: yes }).catch(toastErr);
-}
-
-/* names that changed elsewhere: a person recognized, renamed or proposed
+/* names that changed elsewhere: a person recognized, renamed or forgotten
    in a transcript (main.rs, "voices") */
 listen("voices", (e) => {
   const r = e.payload;
@@ -4172,69 +4181,69 @@ listen("voices", (e) => {
   if (!$("voices").hidden) renderVoices();
 });
 
-/* Under the strip, where a transcript's speakers were recognized: each
-   proposed name with its speaker's mark and a Not, and Keep, which leaves
-   the names as they are and the line gone. */
+/* Under the strip, the first time a transcript has a recognized name:
+   what the mark means and where the people are, until Got it, once
+   (prefs.recognized_seen). */
 function voicesShown(f, on) {
   const el = $("recognized"),
-    who = on ? (f.proposed || []).filter((x) => present(f).includes(x)) : [];
-  el.hidden = !who.length;
-  if (!who.length) return void (el.innerHTML = "");
-  el.innerHTML =
-    `<span class="pk-small">${esc(t("voices.recognized"))}</span>` +
-    who
-      .map(
-        (x) =>
-          `<span class="pk-rec"><span class="pk-rec-name">${markHtml(x)}${esc(nameOf(f, x))}</span>` +
-          `<button class="pk-btn pk-rec-btn" type="button" data-not="${x}">${esc(t("voices.not", { name: nameOf(f, x) }))}</button></span>`,
-      )
-      .join("") +
-    `<button class="pk-btn pk-btn-ghost pk-rec-btn" type="button" data-keep title="${esc(t("voices.keep_label"))}">${esc(t("voices.keep"))}</button>`;
+    show = on && !prefs.recognized_seen && present(f).some((x) => isRecd(f, x));
+  el.hidden = !show;
+  el.innerHTML = show
+    ? `<span class="pk-small pk-recd-line">${ICON.spark}<span>${esc(t("voices.recd_line"))}</span></span>` +
+      `<button class="pk-btn pk-btn-ghost pk-rec-btn" type="button" data-open-voices>${esc(t("voices.open"))}</button>` +
+      `<button class="pk-btn pk-btn-ghost pk-rec-btn" type="button" data-seen>${esc(t("voices.got_it"))}</button>`
+    : "";
 }
 
 $("recognized").onclick = (e) => {
-  const f = current();
-  if (!f || !f.recentId) return;
-  const b = e.target.closest("[data-not]");
-  if (b) return voiceNot(f, Number(b.dataset.not));
-  if (e.target.closest("[data-keep]")) {
-    f.proposed = [];
-    invoke("voice_keep", { id: f.recentId }).catch(toastErr);
-    spkRefresh(f);
-  }
+  if (e.target.closest("[data-open-voices]")) return openVoices($("spk"));
+  if (!e.target.closest("[data-seen]")) return;
+  setPref("recognized_seen", true);
+  $("recognized").hidden = true;
+  $("recognized").innerHTML = "";
+  $("spk").focus({ preventScroll: true });
 };
 
-/* Not {name}: the speaker is "Speaker n" again, and never proposed as
-   that person again; another named person may be proposed in their place */
-async function voiceNot(f, n) {
-  if (!f.recentId) return;
-  try {
-    const r = await invoke("voice_not", { id: f.recentId, n });
-    if (r) {
-      f.names = r.names;
-      f.proposed = r.proposed;
-    }
-    spkRefresh(f);
-  } catch (e) {
-    toastErr(e);
+/* Names like the one being typed, for a name field: those that begin with
+   it, then those with a later word that does; a few, and none before a
+   letter is typed, so that a field is a field and not a list (Peter,
+   2026-12-04, of a card that listed everyone at once: "everything looks
+   like peers"). */
+function namesLike(typed, list, max = 4) {
+  const q = typed.trim().toLowerCase();
+  if (!q) return [];
+  const begins = [],
+    word = [];
+  for (const c of list) {
+    const k = c.name.toLowerCase();
+    if (k === q) continue;
+    if (k.startsWith(q)) begins.push(c);
+    else if (k.split(/\s+/).some((w) => w.startsWith(q))) word.push(c);
   }
+  return [...begins, ...word].slice(0, max);
 }
 
-/* Saved speakers: the people, named first, by name, each with Play,
-   Rename and Delete; then the Others, the voices saved and not named,
-   under a heading that opens them, newest first; Delete all. A sheet as
-   Manage models is. */
+/* Saved speakers: what it is for; the people by name, each with Play, the
+   transcripts they speak in, and a menu (Rename, Voices, Forget); a search
+   once they are more than a glance; at the foot whether speakers are
+   recognized at all, and Forget all. A person's Voices are the ways they
+   were heard, each with the recording it came from and Remove. A sheet as
+   Manage models is. Before, a row a clip, the unnamed ones among them
+   under "Others", and more words on a clip's file than on its person
+   (Peter, 2026-12-04: "what is anyone meant to do with the unnamed
+   ones"). */
 let voicesFrom = null,
-  voicesOthers = false,
-  voicesRenaming = "",
-  clip = null; // the clip playing: { id, audio }
+  voicesRenaming = "", // the person whose name is a field
+  voicesFor = "", // the person whose voices are listed
+  voicesQuery = "",
+  clip = null; // the voice playing: { id, audio }
 
 async function openVoices(from) {
   if (!st || !st.voices || !$("voices").hidden) return;
   voicesFrom = from;
   $("voices").hidden = false;
   await renderVoices();
-  const b = $("voices-body").querySelector("button:not([disabled])");
+  const b = $("voices-body").querySelector("button:not([disabled]), input");
   (b || $("voices-close")).focus({ preventScroll: true });
 }
 
@@ -4243,7 +4252,7 @@ function closeVoices() {
   if ($("voices").hidden) return false;
   $("voices").hidden = true;
   stopClip();
-  voicesRenaming = "";
+  voicesRenaming = voicesFor = voicesQuery = "";
   if (voicesFrom && voicesFrom.isConnected)
     voicesFrom.focus({ preventScroll: true });
   voicesFrom = null;
@@ -4256,53 +4265,140 @@ function stopClip() {
   clip = null;
 }
 
+const playBtn = (id, name, on, about = "") => {
+  const playing = clip && clip.id === id;
+  return (
+    `<button class="pk-btn pk-btn-ghost pk-btn-ico" type="button" data-play="${id}"${on ? "" : " disabled"} ` +
+    `aria-label="${esc(t(playing ? "voices.pause" : "voices.play", { name }))}"${about ? ` aria-describedby="${about}"` : ""}>${playing ? ICON.pause : ICON.play}</button>`
+  );
+};
+
+/* the people */
+function peopleHtml(v) {
+  const row = (p) => {
+    const id = `voice-${p.id}`,
+      first = p.voices[0];
+    const text =
+      voicesRenaming === p.id
+        ? `<input class="pk-field" type="text" data-field="${p.id}" value="${esc(p.name)}" aria-label="${esc(t("speakers.name"))}" autocomplete="off" spellcheck="false">` +
+          `<small class="pk-small pk-voices-hint" data-hint></small><div class="pk-card-sugg" data-sugg></div>`
+        : `<span class="pk-ui" id="${id}">${esc(p.name)}</span>` +
+          (p.transcripts
+            ? `<small class="pk-small">${esc(t("voices.in", { n: p.transcripts }))}</small>`
+            : "");
+    return (
+      `<li data-name="${esc(p.name.toLowerCase())}">${playBtn(first.id, p.name, first.audio)}` +
+      `<div class="pk-kept-text">${text}</div>` +
+      `<button class="pk-btn pk-btn-ghost pk-btn-ico" type="button" data-more="${p.id}" aria-haspopup="menu" aria-expanded="false" ` +
+      `title="${esc(t("voices.more", { name: p.name }))}" aria-label="${esc(t("voices.more", { name: p.name }))}">${ICON.dots}</button></li>`
+    );
+  };
+  return (
+    `<p class="pk-small pk-voices-intro">${esc(t("voices.intro"))}</p>` +
+    (v.people.length
+      ? ""
+      : `<p class="pk-small">${esc(t("voices.none"))}</p>`) +
+    (v.people.length > 6
+      ? `<input class="pk-field pk-voices-search" type="search" data-search value="${esc(voicesQuery)}" placeholder="${esc(t("voices.search"))}" aria-label="${esc(t("voices.search"))}" autocomplete="off" spellcheck="false">`
+      : "") +
+    (v.people.length
+      ? `<ul class="pk-kept pk-voices">${v.people.map(row).join("")}</ul>`
+      : "") +
+    `<div class="pk-voices-foot">` +
+    `<label class="pk-check"><input type="checkbox" data-voices-on${v.on ? " checked" : ""}><span>${esc(t("voices.toggle"))}</span></label>` +
+    (v.people.length
+      ? `<button class="pk-btn pk-btn-ghost" type="button" data-forget-all>${esc(t("voices.delete_all"))}</button>`
+      : "") +
+    `</div>`
+  );
+}
+
+/* one person's voices */
+function voicesOfHtml(p) {
+  const row = (s) => {
+    const id = `voice-${s.id}`;
+    return (
+      `<li>${playBtn(s.id, p.name, s.audio, id)}` +
+      `<div class="pk-kept-text"><span class="pk-ui" id="${id}">${esc(s.file ? t("voices.from", { file: s.file }) : t("voices.from_gone"))}</span></div>` +
+      `<button class="pk-btn" type="button" data-remove="${s.id}" aria-describedby="${id}"${p.voices.length > 1 ? "" : " disabled"}>${esc(t("voices.remove"))}</button></li>`
+    );
+  };
+  return (
+    `<button class="pk-btn pk-btn-ghost pk-voices-back" type="button" data-back>${ICON.back}<span>${esc(t("voices.back"))}</span></button>` +
+    `<h3 class="pk-ui pk-voices-who">${esc(p.name)}</h3>` +
+    `<p class="pk-small pk-voices-intro">${esc(t("voices.of_about", { name: p.name }))}</p>` +
+    `<ul class="pk-kept pk-voices">${p.voices.map(row).join("")}</ul>`
+  );
+}
+
 async function renderVoices() {
   const v = await voicesLoad();
   if (!v) return;
-  const people = v.people.filter((p) => p.name),
-    others = v.people.filter((p) => !p.name);
-  const row = (p) => {
-    // an Other's buttons stand on the box their heading opens
-    const on = p.name ? "" : " pk-btn-ground";
-    const id = `voice-${p.id}`,
-      name = p.name || t("voices.unnamed"),
-      playing = clip && clip.id === p.id;
-    const sub = p.file ? t("voices.from", { file: p.file }) : "";
-    const text =
-      voicesRenaming === p.id
-        ? `<input class="pk-field" type="text" data-field="${p.id}" value="${esc(p.name)}" aria-label="${esc(t("speakers.name"))}" autocomplete="off" spellcheck="false">`
-        : `<span class="pk-ui" id="${id}">${esc(name)}</span>`;
-    return (
-      `<li><button class="pk-btn pk-btn-ghost pk-btn-ico" type="button" data-play="${p.id}"${p.audio ? "" : " disabled"} ` +
-      `aria-label="${esc(t(playing ? "voices.pause" : "voices.play", { name }))}">${playing ? ICON.pause : ICON.play}</button>` +
-      `<div class="pk-kept-text">${text}${sub ? `<small class="pk-small">${esc(sub)}</small>` : ""}</div>` +
-      `<button class="pk-btn${on}" type="button" data-rename-voice="${p.id}" aria-describedby="${id}">${esc(t(p.name ? "voices.rename" : "voices.name"))}</button>` +
-      `<button class="pk-btn pk-btn-del${on}" type="button" data-delete-voice="${p.id}" aria-describedby="${id}">${esc(t("manage.delete"))}</button></li>`
-    );
+  const p = voicesFor && v.people.find((x) => x.id === voicesFor);
+  if (!p) voicesFor = "";
+  const body = $("voices-body");
+  body.innerHTML = p ? voicesOfHtml(p) : peopleHtml(v);
+  if (p) return;
+  if (voicesQuery) voicesFilter(voicesQuery);
+  const field = body.querySelector("[data-field]");
+  if (!field) return;
+  // to another person's name the two are one, which the field says first
+  const others = v.people.filter((x) => x.id !== field.dataset.field);
+  field.oninput = () => {
+    const typed = field.value.trim().toLowerCase(),
+      o = others.find((x) => x.name.toLowerCase() === typed);
+    body.querySelector("[data-hint]").textContent = o
+      ? t("voices.merges", { name: o.name })
+      : "";
+    body.querySelector("[data-sugg]").innerHTML = namesLike(field.value, others)
+      .map(
+        (c) =>
+          `<button class="pk-mi" type="button" data-pick="${esc(c.name)}"><span>${esc(c.name)}</span></button>`,
+      )
+      .join("");
   };
-  let html = "";
-  if (v.on === false) html += `<p class="pk-small">${esc(t("voices.off"))}</p>`;
-  else if (!v.people.length)
-    html += `<p class="pk-small">${esc(t("voices.none"))}</p>`;
-  if (people.length)
-    html += `<ul class="pk-kept pk-voices">${people.map(row).join("")}</ul>`;
-  if (others.length)
-    html +=
-      `<details class="pk-details pk-voices-others"${voicesOthers ? " open" : ""}><summary class="pk-ui">${esc(t("voices.others", { n: num(others.length) }))}</summary>` +
-      `<ul class="pk-kept pk-voices">${others.map(row).join("")}</ul></details>`;
-  html +=
-    `<div class="pk-voices-foot">` +
-    (v.people.length
-      ? `<button class="pk-btn pk-btn-del" type="button" data-delete-all="1">${esc(t("voices.delete_all"))}</button>`
-      : "") +
-    `<button class="pk-btn${v.on ? " pk-btn-ghost" : ""}" type="button" data-voices-on="${v.on ? 0 : 1}">${esc(t(v.on ? "voices.turn_off" : "voices.turn_on"))}</button>` +
-    `</div>`;
-  $("voices-body").innerHTML = html;
-  const field = $("voices-body").querySelector("[data-field]");
-  if (field) {
-    field.focus({ preventScroll: true });
-    field.select();
-  }
+  field.focus({ preventScroll: true });
+  field.select();
+}
+
+function voicesFilter(q) {
+  q = q.trim().toLowerCase();
+  for (const li of $("voices-body").querySelectorAll("li[data-name]"))
+    li.hidden = !!q && !li.dataset.name.includes(q);
+}
+
+/* a person's menu */
+function voiceMore(b, p) {
+  const html =
+    `<button class="pk-mi" type="button" role="menuitem" data-do="rename"><span>${esc(t("voices.rename"))}</span></button>` +
+    `<button class="pk-mi" type="button" role="menuitem" data-do="voices"><span>${esc(t("voices.voices"))}</span></button>` +
+    `<div class="pk-menu-sep" aria-hidden="true"></div>` +
+    `<button class="pk-mi" type="button" role="menuitem" data-do="forget"><span>${esc(t("voices.forget"))}</span></button>`;
+  openMenu(b, true, html, "down right", (m) => {
+    m.onclick = async (e) => {
+      const d = e.target.closest("[data-do]");
+      if (!d) return;
+      closeMenu();
+      if (d.dataset.do === "rename") voicesRenaming = p.id;
+      else if (d.dataset.do === "voices") voicesFor = p.id;
+      else {
+        const yes = await ask(
+          t("voices.delete_title", { name: p.name }),
+          t("voices.delete_text"),
+          t("voices.forget"),
+          b,
+        );
+        if (!yes) return;
+        if (p.voices.some((s) => clip && clip.id === s.id)) stopClip();
+        await invoke("voice_delete", { person: p.id }).catch(toastErr);
+      }
+      await renderVoices();
+      if (d.dataset.do === "voices")
+        $("voices-body")
+          .querySelector("[data-back]")
+          .focus({ preventScroll: true });
+    };
+  });
 }
 
 async function voicesDo(e) {
@@ -4310,30 +4406,32 @@ async function voicesDo(e) {
   if (!b || b.disabled) return;
   try {
     if (b.dataset.play) return playClip(b.dataset.play);
-    if (b.dataset.renameVoice) {
-      voicesRenaming =
-        voicesRenaming === b.dataset.renameVoice ? "" : b.dataset.renameVoice;
+    if (b.dataset.pick !== undefined) {
+      // a name like the one typed: the field's, for Enter to give
+      const field = $("voices-body").querySelector("[data-field]");
+      field.value = b.dataset.pick;
+      field.oninput();
+      return field.focus({ preventScroll: true });
+    }
+    if (b.dataset.back !== undefined) {
+      voicesFor = "";
       return renderVoices();
     }
-    if (b.dataset.deleteVoice) {
-      const v = await voicesLoad(),
-        p = v && v.people.find((x) => x.id === b.dataset.deleteVoice);
-      if (!p) return;
-      // a named person asked about; an Other, a voice no one named, goes
-      if (p.name) {
-        const yes = await ask(
-          t("voices.delete_title", { name: p.name }),
-          t("voices.delete_text"),
-          t("manage.delete"),
-          b,
-        );
-        if (!yes) return;
-      }
-      if (clip && clip.id === p.id) stopClip();
-      await invoke("voice_delete", { person: p.id });
+    const v = await voicesLoad();
+    if (!v) return;
+    if (b.dataset.more) {
+      const p = v.people.find((x) => x.id === b.dataset.more);
+      return p && voiceMore(b, p);
+    }
+    if (b.dataset.remove) {
+      if (clip && clip.id === b.dataset.remove) stopClip();
+      await invoke("voice_remove", {
+        person: voicesFor,
+        voice: b.dataset.remove,
+      });
       return renderVoices();
     }
-    if (b.dataset.deleteAll) {
+    if (b.dataset.forgetAll !== undefined) {
       const yes = await ask(
         t("voices.delete_all_title"),
         t("voices.delete_all_text"),
@@ -4348,11 +4446,6 @@ async function voicesDo(e) {
       if (f) spkRefresh(f);
       return renderVoices();
     }
-    if (b.dataset.voicesOn) {
-      voicesOn = b.dataset.voicesOn === "1";
-      await invoke("voices_on", { on: voicesOn });
-      return renderVoices();
-    }
   } catch (err) {
     toastErr(err);
   }
@@ -4365,11 +4458,7 @@ async function playClip(id) {
   }
   stopClip();
   try {
-    const path = await invoke("voice_audio", { person: id });
-    const src = isLinux()
-      ? await invoke("audio_url", { path })
-      : T.core.convertFileSrc(path);
-    const audio = new Audio(src);
+    const audio = await clipAudio(await invoke("voice_audio", { voice: id }));
     clip = { id, audio };
     audio.onended = () => {
       if (clip && clip.audio === audio) {
@@ -4385,14 +4474,28 @@ async function playClip(id) {
   renderVoices();
 }
 
+/* a clip of the audio cache's (main.rs, clip_to_play), to play */
+async function clipAudio(path) {
+  return new Audio(
+    isLinux()
+      ? await invoke("audio_url", { path })
+      : T.core.convertFileSrc(path),
+  );
+}
+
 $("voices-body").onclick = voicesDo;
-$("voices-body").addEventListener(
-  "toggle",
-  (e) => {
-    if (e.target.matches(".pk-voices-others")) voicesOthers = e.target.open;
-  },
-  true,
-);
+$("voices-body").onchange = async (e) => {
+  const c = e.target.closest("[data-voices-on]");
+  if (!c) return;
+  await invoke("voices_on", { on: c.checked }).catch(toastErr);
+  renderVoices();
+};
+$("voices-body").oninput = (e) => {
+  const q = e.target.closest("[data-search]");
+  if (!q) return;
+  voicesQuery = q.value;
+  voicesFilter(voicesQuery);
+};
 $("voices-body").onkeydown = async (e) => {
   const field = e.target.closest("[data-field]");
   if (!field) return;
@@ -4418,7 +4521,7 @@ $("voices").addEventListener("keydown", (e) => {
   if (e.key !== "Tab") return;
   e.preventDefault();
   const all = [
-      ...$("voices").querySelectorAll("button:not([disabled]), summary, input"),
+      ...$("voices").querySelectorAll("button:not([disabled]), input"),
     ].filter((el) => el.getClientRects().length),
     i = all.indexOf(document.activeElement),
     n = all.length;
@@ -4610,9 +4713,6 @@ function openWho(btn) {
     (u.s === 0
       ? ""
       : `<button class="pk-mi" type="button" role="menuitem" data-rename="1"><span>${esc(t("speakers.rename", { name: nameOf(f, u.s) }))}</span></button>`) +
-    ((f.proposed || []).includes(u.s)
-      ? `<button class="pk-mi" type="button" role="menuitem" data-not="1"><span>${esc(t("voices.not", { name: nameOf(f, u.s) }))}</span></button>`
-      : "") +
     `<button class="pk-mi" type="button" role="menuitem" data-new="1"${all.length >= SPEAKERS ? " disabled" : ""}><span>${esc(t("speakers.new"))}</span></button>`;
   openMenu(btn, true, html, "down who", (m) => {
     m.setAttribute("aria-label", t("speakers.who"));
@@ -4638,10 +4738,6 @@ function openWho(btn) {
         );
       }
       if (e.target.closest("[data-rename]")) renameIn($("menu"), f, u.s);
-      if (e.target.closest("[data-not]")) {
-        closeMenu();
-        voiceNot(f, u.s);
-      }
     };
   });
   const on = $("menu").querySelector('.pk-radio[aria-checked="true"]');
@@ -4654,43 +4750,136 @@ const joinee = (f, s, v) =>
     (x) => x !== s && nameOf(f, x).toLowerCase() === v.trim().toLowerCase(),
   );
 
-/* Rename, in the menu that asked for it: a field with the name, which says
-   so where the name typed is another speaker's */
+/* The speaker's card, in the menu that asked for it: a turn's Rename, and
+   the Speakers menu's pencil (openCard). It does one thing, name this
+   speaker: Play, their clip from this transcript, to hear who it is, and
+   the name. Names like the one typed come up under it, this transcript's
+   other speakers, whom the name joins, before the saved people; nothing
+   else stands in it (Peter, 2026-12-04, of a first card that had the
+   people listed, Find and Not as well: "it is doing a lot of stuff at
+   once", "everything looks like peers"). An emptied name is "Speaker n"
+   again and, where the name was recognized, not that person (voices.rs,
+   renamed_one). */
+let cardAudio = null;
+function openCard(anchor, f, s) {
+  openMenu(anchor, false, "", "down right who", (m) => renameIn(m, f, s));
+}
 function renameIn(m, f, s) {
-  const title = t("speakers.rename_title", { name: nameOf(f, s) });
+  const name = nameOf(f, s),
+    given = ((f.names && f.names[s - 1]) || "").trim();
   m.setAttribute("role", "dialog");
-  m.setAttribute("aria-label", title);
-  m.onclick = null;
+  m.setAttribute("aria-label", t("speakers.rename_title", { name }));
+  m.classList.add("is-who");
   m.innerHTML =
-    `<div class="pk-pop-head">${esc(title)}</div><div class="pk-pad"><input class="pk-field" type="text" value="${esc(nameOf(f, s))}" ` +
-    `aria-label="${esc(t("speakers.name"))}" autocomplete="off" spellcheck="false"></div><div class="pk-pop-sub is-words"></div>`;
-  const field = m.querySelector("input");
-  field.oninput = () => {
-    const o = joinee(f, s, field.value);
-    m.querySelector(".is-words").textContent = o
+    `<div class="pk-pop-head pk-card-head">${markHtml(s)}<span>${esc(t("speakers.card_title"))}</span></div>` +
+    `<div class="pk-card-row"><button class="pk-btn pk-btn-ghost pk-btn-ico" type="button" data-hear hidden ` +
+    `title="${esc(t("voices.play", { name }))}" aria-label="${esc(t("voices.play", { name }))}">${ICON.play}</button>` +
+    `<input class="pk-field" type="text" value="${esc(name)}" aria-label="${esc(t("speakers.name"))}" autocomplete="off" spellcheck="false"></div>` +
+    `<div class="pk-pop-sub is-words" data-says></div>` +
+    `<div class="pk-card-sugg" data-sugg></div>`;
+  const field = m.querySelector("input"),
+    hear = m.querySelector("[data-hear]");
+  // who it could be: the transcript's other named speakers, then the
+  // saved people, each name once
+  const here = present(f)
+    .filter((x) => x !== s && ((f.names && f.names[x - 1]) || "").trim())
+    .map((x) => ({ name: nameOf(f, x), here: x }));
+  let saved = [];
+  const list = () => {
+    const v = field.value.trim(),
+      o = joinee(f, s, v),
+      seen = new Set();
+    m.querySelector("[data-says]").textContent = o
       ? t("speakers.joins", { name: nameOf(f, o) })
-      : "";
+      : !v && given
+        ? t("speakers.unnames", { name: t("speakers.default", { n: s }) })
+        : "";
+    const all = [...here, ...saved].filter((c) => {
+      const k = c.name.toLowerCase();
+      return !seen.has(k) && !!seen.add(k);
+    });
+    // not for the name that stands there when the card opens
+    m.querySelector("[data-sugg]").innerHTML = (
+      v === name ? [] : namesLike(v, all)
+    )
+      .map(
+        (c) =>
+          `<button class="pk-mi" type="button" data-pick="${esc(c.name)}"><span class="pk-mi-who">${c.here ? markHtml(c.here) : ""}${esc(c.name)}</span>` +
+          `${c.here ? `<small>${esc(t("speakers.same_here"))}</small>` : ""}</button>`,
+      )
+      .join("");
+    menuFits();
   };
+  voicesLoad().then((v) => {
+    if (!v || !v.on || !field.isConnected) return;
+    saved = v.people.map((p) => ({ name: p.name }));
+    list();
+  });
+  // Play, where their clip was kept (main.rs, hear_voices)
+  if (st.voices && f.recentId)
+    invoke("voices_heard", { id: f.recentId })
+      .then((heard) => {
+        if (hear.isConnected) hear.hidden = !heard.includes(s);
+      })
+      .catch(() => {});
+  field.oninput = list;
   field.onkeydown = (e) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      const v = field.value.trim();
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    const v = field.value.trim();
+    closeMenu();
+    rename(f, s, v);
+  };
+  m.onclick = async (e) => {
+    const p = e.target.closest("[data-pick]");
+    if (p) {
       closeMenu();
-      rename(f, s, v);
+      return rename(f, s, p.dataset.pick);
+    }
+    if (!e.target.closest("[data-hear]")) return;
+    const playing = (on) => {
+      hear.innerHTML = on ? ICON.pause : ICON.play;
+      const label = t(on ? "voices.pause" : "voices.play", { name });
+      hear.title = label;
+      hear.setAttribute("aria-label", label);
+    };
+    if (cardAudio) {
+      cardAudio.pause();
+      cardAudio = null;
+      return playing(false);
+    }
+    try {
+      const a = await clipAudio(
+        await invoke("voice_heard_audio", { id: f.recentId, n: s }),
+      );
+      if (!hear.isConnected) return;
+      cardAudio = a;
+      playing(true);
+      a.onended = () => {
+        if (cardAudio !== a) return;
+        cardAudio = null;
+        if (hear.isConnected) playing(false);
+      };
+      await a.play();
+    } catch (err) {
+      cardAudio = null;
+      playing(false);
+      toastErr(err);
     }
   };
   field.focus({ preventScroll: true });
   field.select();
 }
 
+/* speaker s named v by hand; "" takes their name away */
 function rename(f, s, v) {
-  if (!v || v === nameOf(f, s)) return;
-  const other = joinee(f, s, v);
+  const given = ((f.names && f.names[s - 1]) || "").trim();
+  if (v === nameOf(f, s) || (!v && !given)) return;
+  const other = v ? joinee(f, s, v) : 0;
   if (!other) {
-    // named by hand: no longer a proposal
+    // the name is theirs by hand now, or no one's: not a recognized one
     f.proposed = (f.proposed || []).filter((x) => x !== s);
-    edit(f, () => setName(f, s, v), "");
-    return voicesAsk();
+    return edit(f, () => setName(f, s, v), "");
   }
   edit(
     f,
@@ -5127,9 +5316,23 @@ function openMenu(anchor, keys, html, place, wire) {
   if (first && keys) first.focus({ preventScroll: true });
 }
 
-/* The keyboard's place, if it was in the menu, goes back to its button. */
+/* A menu that grew, as a speaker's card does when names come up under its
+   field, moved up to stay in the window. */
+function menuFits() {
+  const m = $("menu"),
+    over = m.getBoundingClientRect().bottom - (innerHeight - 12);
+  if (over > 0)
+    m.style.top = `${Math.max(12, parseFloat(m.style.top) - over)}px`;
+}
+
+/* The keyboard's place, if it was in the menu, goes back to its button; a
+   card's clip stops. */
 function closeMenu() {
   if (!menuFor) return false;
+  if (cardAudio) {
+    cardAudio.pause();
+    cardAudio = null;
+  }
   const was = $("menu").contains(document.activeElement);
   $("menu").hidden = true;
   menuFor.setAttribute("aria-expanded", "false");

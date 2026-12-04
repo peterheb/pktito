@@ -403,6 +403,7 @@ fn ensure_diarizer<'a>(
 /// The speaker embedder's model where it is here; else fetched, quietly,
 /// where the build offers one (model::EMBEDDER: 5.7 MB, a download the
 /// window need not show), and loaded. None where there is none to load.
+/// Asked for only while recognizing speakers is on (hear_voices).
 fn ensure_embedder<'a>(slot: &'a mut Option<Embedder>, data: &Path) -> Option<&'a mut Embedder> {
     let path = match model::embedder_file(data) {
         Some(p) => p,
@@ -426,9 +427,10 @@ fn ensure_embedder<'a>(slot: &'a mut Option<Embedder>, data: &Path) -> Option<&'
 }
 
 /// A transcript's speakers heard, off the caller's thread: their clips
-/// embedded and kept, and with recognizing speakers on, each saved or
-/// recognized; the window told of names that changed ("voices"). Then the
-/// voices of transcripts let go from the recent list let go too.
+/// embedded and kept, and each one recognized; the window told of names
+/// that changed ("voices"). Then the voices of transcripts let go from the
+/// recent list let go too. With recognizing speakers turned off, none of
+/// it: no clip is kept and no model fetched.
 fn hear_voices(app: &AppHandle, id: &str, x: &[f32], stretches: &[transcribe::Stretch]) {
     if stretches.iter().all(|g| g.speaker == 0) {
         return;
@@ -436,6 +438,9 @@ fn hear_voices(app: &AppHandle, id: &str, x: &[f32], stretches: &[transcribe::St
     let Ok(data) = data_dir(app) else {
         return;
     };
+    if !voices::load_store(&data).is_on() {
+        return;
+    }
     let cut = voices::cut(x, stretches);
     let (app, id) = (app.clone(), id.to_string());
     std::thread::spawn(move || {
@@ -1904,8 +1909,8 @@ fn set_speakers(
     let old = recent::load(&data, &id)?.names;
     let new = names.clone();
     recent::set_speakers(&data, &id, segments, names, stretches, hidden)?;
-    // a speaker named: saved as that person, and the named people
-    // proposed wherever else they are recognized
+    // a speaker named: saved as that person, and the people recognized
+    // wherever else they speak
     if old != new {
         for r in voices::renamed_by_hand(&data, &id, &old, &new).map_err(Problem::from)? {
             let _ = app.emit("voices", r);
@@ -1914,11 +1919,11 @@ fn set_speakers(
     Ok(())
 }
 
-/// The saved speakers, for the Speakers screen: whether recognizing them
-/// is on (None: not asked yet) and the people, named first.
+/// Saved speakers: whether recognizing them is on, and the people, by
+/// name.
 #[derive(Serialize)]
 struct VoicesList {
-    on: Option<bool>,
+    on: bool,
     people: Vec<voices::Listed>,
 }
 
@@ -1928,44 +1933,43 @@ fn voices_list(app: AppHandle) -> Result<VoicesList, Problem> {
     Ok(VoicesList { on, people })
 }
 
-/// The ask answered: recognizing speakers on or off. On, the speakers of
-/// every transcript already heard are saved, and the names that changes
-/// sent to the window.
+/// The transcripts whose names the voices changed, told to the window.
+fn voices_changed(app: &AppHandle, changed: Vec<voices::Renamed>) {
+    for r in changed {
+        let _ = app.emit("voices", r);
+    }
+}
+
+/// Recognizing speakers turned on or off, by Saved speakers' checkbox. On,
+/// the speakers of every transcript already heard are recognized.
 #[tauri::command]
 fn voices_on(app: AppHandle, on: bool) -> Result<(), Problem> {
-    let data = data_dir(&app)?;
-    for r in voices::set_on(&data, on).map_err(Problem::from)? {
-        let _ = app.emit("voices", r);
-    }
+    let changed = voices::set_on(&data_dir(&app)?, on).map_err(Problem::from)?;
+    voices_changed(&app, changed);
     Ok(())
 }
 
-/// "Not {name}" on speaker n of transcript id: the names as they are now.
-#[tauri::command]
-fn voice_not(app: AppHandle, id: String, n: u32) -> Result<Option<voices::Renamed>, Problem> {
-    voices::not(&data_dir(&app)?, &id, n).map_err(Problem::from)
-}
-
-/// Transcript id's proposed names kept as they are.
-#[tauri::command]
-fn voice_keep(app: AppHandle, id: String) -> Result<(), Problem> {
-    voices::keep(&data_dir(&app)?, &id).map_err(Problem::from)
-}
-
-/// A saved speaker renamed on the Speakers screen; every transcript whose
-/// names that changed is sent to the window.
+/// A saved speaker renamed in Saved speakers; to another's name, the two
+/// made one.
 #[tauri::command]
 fn voice_rename(app: AppHandle, person: String, name: String) -> Result<(), Problem> {
-    let data = data_dir(&app)?;
-    for r in voices::rename_person(&data, &person, &name).map_err(Problem::from)? {
-        let _ = app.emit("voices", r);
-    }
+    let changed = voices::rename_person(&data_dir(&app)?, &person, &name).map_err(Problem::from)?;
+    voices_changed(&app, changed);
     Ok(())
 }
 
+/// A saved speaker forgotten: the names stay in the transcripts.
 #[tauri::command]
 fn voice_delete(app: AppHandle, person: String) -> Result<(), Problem> {
-    voices::delete_person(&data_dir(&app)?, &person).map_err(Problem::from)
+    let changed = voices::delete_person(&data_dir(&app)?, &person).map_err(Problem::from)?;
+    voices_changed(&app, changed);
+    Ok(())
+}
+
+/// One voice of a saved speaker's several let go.
+#[tauri::command]
+fn voice_remove(app: AppHandle, person: String, voice: String) -> Result<(), Problem> {
+    voices::remove_voice(&data_dir(&app)?, &person, &voice).map_err(Problem::from)
 }
 
 #[tauri::command]
@@ -1973,20 +1977,51 @@ fn voices_delete_all(app: AppHandle) -> Result<(), Problem> {
     voices::delete_all(&data_dir(&app)?).map_err(Problem::from)
 }
 
-/// A saved speaker's clip, to play: a copy in the audio cache, where the
-/// window's player reads from (the asset protocol's scope, and audio_url
-/// on Linux); the copies go with the cache's other WAVs at the next start.
+/// src, a voice's clip, to play: a copy by name in the audio cache, where
+/// the window's player reads from (the asset protocol's scope, and
+/// audio_url on Linux); the copies go with the cache's other WAVs at the
+/// next start.
+fn clip_to_play(app: &AppHandle, src: &Path, name: &str) -> Result<String, Problem> {
+    let dir = audio_dir(app)?;
+    fs::create_dir_all(&dir).map_err(|e| Problem::from(e.to_string()))?;
+    let dst = audio::wav_in(&dir, name);
+    fs::copy(src, &dst).map_err(|_| Problem::new("play.cant"))?;
+    Ok(dst.to_string_lossy().into_owned())
+}
+
+/// An id of this app's making: digits, and so a file name's part.
+fn digits(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// A saved speaker's voice, to play.
 #[tauri::command]
-fn voice_audio(app: AppHandle, person: String) -> Result<String, Problem> {
-    if person.is_empty() || !person.bytes().all(|b| b.is_ascii_digit()) {
+fn voice_audio(app: AppHandle, voice: String) -> Result<String, Problem> {
+    if !digits(&voice) {
         return Err(Problem::new("play.cant"));
     }
-    let src = voices::person_wav(&data_dir(&app)?, &person);
-    let dir = audio_dir(&app)?;
-    fs::create_dir_all(&dir).map_err(|e| Problem::from(e.to_string()))?;
-    let dst = audio::wav_in(&dir, &format!("voice-{person}"));
-    fs::copy(&src, &dst).map_err(|_| Problem::new("play.cant"))?;
-    Ok(dst.to_string_lossy().into_owned())
+    let src = voices::sample_wav(&data_dir(&app)?, &voice);
+    clip_to_play(&app, &src, &format!("voice-{voice}"))
+}
+
+/// Which of transcript id's speakers have a clip to play (voice_heard_audio).
+#[tauri::command]
+fn voices_heard(app: AppHandle, id: String) -> Result<Vec<u32>, Problem> {
+    if !digits(&id) {
+        return Ok(Vec::new());
+    }
+    Ok(voices::heard_speakers(&data_dir(&app)?, &id))
+}
+
+/// Speaker n of transcript id, as they were heard in it, to play: the
+/// speaker's card plays who is being named.
+#[tauri::command]
+fn voice_heard_audio(app: AppHandle, id: String, n: u32) -> Result<String, Problem> {
+    if !digits(&id) {
+        return Err(Problem::new("play.cant"));
+    }
+    let src = voices::heard_wav(&data_dir(&app)?, &id, n);
+    clip_to_play(&app, &src, &format!("heard-{id}-{n}"))
 }
 
 /// pktito-cli on the PATH, from the macOS menu bar's Install Command Line
@@ -2912,12 +2947,13 @@ fn main() {
             set_speakers,
             voices_list,
             voices_on,
-            voice_not,
-            voice_keep,
+            voice_remove,
+            voices_heard,
             voice_rename,
             voice_delete,
             voices_delete_all,
             voice_audio,
+            voice_heard_audio,
             find_speakers,
             download_diarizer,
             text_of,
