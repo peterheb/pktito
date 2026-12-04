@@ -1406,6 +1406,121 @@ impl Growing {
     }
 }
 
+/// pk_embed (core/embed.c): the speaker embedder.
+#[repr(C)]
+pub struct RawEmbed {
+    _p: [u8; 0],
+}
+
+extern "C" {
+    fn pk_embed_dim(m: *const RawModel) -> c_int;
+    fn pk_embed_new(m: *const RawModel, threads: c_int) -> *mut RawEmbed;
+    fn pk_embed_free(e: *mut RawEmbed);
+    fn pk_embed_run(e: *mut RawEmbed, x: *const f32, n: usize, out: *mut f32) -> c_int;
+    fn pk_voice_clips(
+        s: *const SpkSeg,
+        n: usize,
+        speaker: i32,
+        max: usize,
+        starts: *mut i64,
+    ) -> usize;
+    fn pk_voice_profile(clips: *const f32, n: usize, dim: c_int, out: *mut f32);
+    fn pk_voice_name(
+        clips: *const f32,
+        n: usize,
+        people: *const f32,
+        n_people: usize,
+        dim: c_int,
+    ) -> c_int;
+}
+
+/// A speaker embedder (pk_embed_new) for an embedder's model: a clip of one
+/// voice to dim numbers of length 1, whose dot product with another clip's
+/// says how alike the two voices are.
+pub struct Embed {
+    e: *mut RawEmbed,
+    dim: usize,
+}
+
+// One thread at a time uses it, behind the voices' lock.
+unsafe impl Send for Embed {}
+
+impl Embed {
+    pub fn new(model: &Model, threads: i32) -> Result<Embed, String> {
+        let dim = unsafe { pk_embed_dim(model.raw()) };
+        if dim <= 0 {
+            return Err("not a speaker embedder's model".into());
+        }
+        let e = unsafe { pk_embed_new(model.raw(), threads) };
+        if e.is_null() {
+            return Err("could not make a speaker embedder (out of memory?)".into());
+        }
+        Ok(Embed {
+            e,
+            dim: dim as usize,
+        })
+    }
+
+    pub fn dim(&self) -> usize {
+        self.dim
+    }
+
+    /// The embedding of 16 kHz mono samples x.
+    pub fn run(&mut self, x: &[f32]) -> Result<Vec<f32>, String> {
+        let mut out = vec![0f32; self.dim];
+        let r = unsafe { pk_embed_run(self.e, x.as_ptr(), x.len(), out.as_mut_ptr()) };
+        if r != 0 {
+            return Err("could not embed a clip".into());
+        }
+        Ok(out)
+    }
+}
+
+impl Drop for Embed {
+    fn drop(&mut self) {
+        unsafe { pk_embed_free(self.e) };
+    }
+}
+
+/// The starts, in samples at 16 kHz, of speaker's clean 4 s clips in the
+/// stretches s, at most max (pk_voice_clips).
+pub fn voice_clips(s: &[SpkSeg], speaker: i32, max: usize) -> Vec<i64> {
+    let mut out = vec![0i64; max];
+    let k = unsafe { pk_voice_clips(s.as_ptr(), s.len(), speaker, max, out.as_mut_ptr()) };
+    out.truncate(k);
+    out
+}
+
+/// A saved person's embedding from their clips' (pk_voice_profile), each
+/// dim long.
+pub fn voice_profile(clips: &[Vec<f32>], dim: usize) -> Vec<f32> {
+    let flat: Vec<f32> = clips.iter().flatten().copied().collect();
+    assert_eq!(flat.len(), clips.len() * dim);
+    let mut out = vec![0f32; dim];
+    unsafe { pk_voice_profile(flat.as_ptr(), clips.len(), dim as c_int, out.as_mut_ptr()) };
+    out
+}
+
+/// Which of people, if any, the speaker with these clips is
+/// (pk_voice_name); every embedding dim long, or None.
+pub fn voice_name(clips: &[Vec<f32>], people: &[&[f32]], dim: usize) -> Option<usize> {
+    if clips.iter().any(|c| c.len() != dim) || people.iter().any(|p| p.len() != dim) {
+        return None;
+    }
+    let flat: Vec<f32> = clips.iter().flatten().copied().collect();
+    let ppl: Vec<f32> = people.iter().flat_map(|p| p.iter()).copied().collect();
+    let r = unsafe {
+        pk_voice_name(
+            flat.as_ptr(),
+            clips.len(),
+            ppl.as_ptr(),
+            people.len(),
+            dim as c_int,
+        )
+    };
+    usize::try_from(r).ok()
+}
+
 #[cfg(test)]
 mod growing {
     use super::Growing;

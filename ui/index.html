@@ -57,6 +57,24 @@
               ></button>
             </div>
           </div>
+          <!-- a retired model's successor, offered (app.js, upgrade) -->
+          <div class="pk-upgrade" id="upgrade" hidden>
+            <p class="pk-small" id="upgrade-text"></p>
+            <div class="pk-upgrade-acts">
+              <button
+                class="pk-btn pk-btn-ghost"
+                id="upgrade-no"
+                type="button"
+                data-t="upgrade.not_now"
+              ></button>
+              <button
+                class="pk-btn"
+                id="upgrade-yes"
+                type="button"
+                data-t="manage.get"
+              ></button>
+            </div>
+          </div>
           <button
             class="pk-btn pk-side-choose"
             id="side-choose"
@@ -260,6 +278,9 @@
         <div class="pk-spk-line" id="spk-line">
           <div class="pk-names" id="chips" hidden></div>
         </div>
+        <!-- names recognized from other transcripts, each with its Not
+             (app.js, voicesShown) -->
+        <div class="pk-recognized" id="recognized" hidden></div>
         <p class="pk-msg" id="msg" role="status"></p>
         <details class="pk-details pk-msg-details" id="msg-details" hidden>
           <summary class="pk-ui" id="msg-sum"></summary>
@@ -416,6 +437,7 @@
             <ul>
               <li data-t="privacy.choice_file"></li>
               <li data-t="privacy.choice_clear"></li>
+              <li data-t="privacy.choice_speakers"></li>
               <li id="privacy-uninstall" data-t="privacy.choice_uninstall"></li>
             </ul>
             <h3 data-t="privacy.questions"></h3>
@@ -498,6 +520,29 @@
           ></button>
         </div>
         <div class="pk-notices-body" id="manage-body"></div>
+      </div>
+    </div>
+
+    <!-- Saved speakers: the voices saved across transcripts, the named
+     first and the Others under them, each to play, rename or delete;
+     app.js fills it (openVoices) -->
+    <div class="pk-notices" id="voices" hidden>
+      <div
+        class="pk-notices-box pk-manage-box"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="voices-title"
+      >
+        <div class="pk-notices-head">
+          <h2 class="pk-ui" id="voices-title" data-t="voices.title"></h2>
+          <button
+            class="pk-btn pk-btn-ghost pk-btn-ico"
+            id="voices-close"
+            type="button"
+            data-t-aria-label="sheet.close"
+          ></button>
+        </div>
+        <div class="pk-notices-body" id="voices-body"></div>
       </div>
     </div>
 

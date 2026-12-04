@@ -173,6 +173,19 @@ pub fn diarizer_file(data: &Path) -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
+/// The speaker embedder's model (build.rs's EMBEDDER, models.json's first
+/// embed entry), which recognizes a speaker across recordings (voices.rs):
+/// in the app's models where it has been downloaded. PKTITO_EMBEDDER, a
+/// .pkf's path, stands for it, for work on the app before the file is
+/// served.
+pub fn embedder_file(data: &Path) -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("PKTITO_EMBEDDER").map(PathBuf::from) {
+        return p.is_file().then_some(p);
+    }
+    let p = data.join("models").join(EMBEDDER?.model.file);
+    p.is_file().then_some(p)
+}
+
 /// The diarizer's files in dir, the models folder, deleted to free their
 /// room, as Manage models deletes a model's: its model and what a download
 /// of it kept, or with part what the download kept alone, each with its
@@ -330,10 +343,11 @@ pub fn in_use(dir: &Path, name: &str) -> Option<&'static Entry> {
     Some(if have_any(dir, by) { by } else { &r.entry })
 }
 
-/// The successor to download, by itself, where the model settings name is a
-/// retired one: the window offers the successor in its place. A retired
-/// model that is only here, which pktito-cli may have downloaded by name, is
-/// left alone.
+/// The successor to offer where the model settings name is a retired one:
+/// the retired model transcribes until the person downloads the successor,
+/// which is never downloaded unasked (Peter, 2026-11-26). A retired model
+/// that is only here, which pktito-cli may have downloaded by name, is left
+/// alone.
 pub fn successor_wanted(data: &Path) -> Option<&'static Entry> {
     let s = load_settings(data);
     let by = entry(retired(s.model.as_deref()?)?.by)?;
@@ -715,6 +729,9 @@ pub struct Settings {
     /// A retired model that settings named, until the window has said its
     /// successor took its place (retire).
     pub replaced: Option<String>,
+    /// A retired model's successor the person said Not now to: the window
+    /// stops offering it on the start screen, and Manage models still does.
+    pub declined: Option<String>,
     pub prefs: Prefs,
     pub window: Option<[f64; 2]>,
 }

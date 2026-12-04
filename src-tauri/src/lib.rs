@@ -1,7 +1,7 @@
 //! What the window (main.rs) and the command line (bin/pktito-cli.rs)
 //! share: reading audio and video, the models and their download, the
 //! engine, transcribing, the computer kept awake while it goes, the recent
-//! list's transcripts, the formats a transcript is saved in, and the
+//! list's transcripts, the voices recognized across them (voices.rs), the formats a transcript is saved in, and the
 //! window's words; and, the window's alone, the server its player gets the
 //! audio from on Linux. None of it knows of the window. The Android app
 //! (android/) takes it through android.rs, the iOS app (ios/) through
@@ -33,3 +33,4 @@ pub mod serve;
 pub mod strings;
 pub mod transcribe;
 pub mod view;
+pub mod voices;

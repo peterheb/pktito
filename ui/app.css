@@ -523,6 +523,29 @@ html[data-chrome="win"] .pk-head {
   align-self: center;
 }
 
+/* a retired model's successor, offered under the drop box */
+.pk-upgrade {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--sunk);
+}
+.pk-upgrade[hidden] {
+  display: none;
+}
+.pk-upgrade p {
+  margin: 0;
+  flex: 1 1 16em;
+}
+.pk-upgrade-acts {
+  display: flex;
+  gap: 8px;
+}
+
 /* the model choice */
 .pk-choices {
   border: 0;
@@ -2042,6 +2065,27 @@ html:not([data-chrome="win"]) .pk-head > #stop {
   margin-top: var(--space-2);
 }
 
+/* Saved speakers: Manage models' rows, each with Play before its name;
+   the Others under a heading that opens them; Delete all and the switch
+   at the foot */
+.pk-voices .pk-field {
+  width: 100%;
+}
+/* Play at a row's size, not the transport's */
+.pk-voices .pk-btn-ico svg {
+  width: 16px;
+  height: 16px;
+}
+.pk-voices-others {
+  margin-top: var(--space-3);
+}
+.pk-voices-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
 /* ------------------------------------------------- under the strip -- */
 /* 16 px above, and the transcript's 16 px margin below: the same space
    either side when its first row is the current one, drawn as a block */
@@ -2120,6 +2164,32 @@ html:not([data-chrome="win"]) .pk-head > #stop {
   .pk-find.has-who > .pk-ico {
     display: none;
   }
+}
+/* names recognized from other transcripts: a line under the strip, each
+   name in its speaker's mark with its Not, and Keep at the end */
+.pk-recognized {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) 12px;
+  margin: var(--space-3) 24px 0;
+}
+.pk-recognized[hidden] {
+  display: none;
+}
+.pk-rec {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.pk-rec-name {
+  font: 500 13px/16px var(--font-sans);
+  white-space: nowrap;
+}
+.pk-rec-btn {
+  min-height: 28px;
+  padding: 4px 8px;
+  font-size: 13px;
 }
 /* the header's Speakers button: its check and its menu's arrow at the
    size of Save as's arrow */

@@ -51,6 +51,10 @@ const CORE: &[&str] = &[
     // a recording's short speakers held out of the diarizer's numbers
     // (pk_diar_run_held)
     "hold.c",
+    // the speaker embedder (ReDimNet2), and which saved person a speaker
+    // is (pk_voice_name)
+    "embed.c",
+    "voices.c",
 ];
 
 /// A function in the instructions a backend's assembly names for itself,
@@ -305,7 +309,26 @@ fn catalog(json: &Path, engine: [u64; 3], out: &Path) {
     );
     let names = offered("models.json", &v, engine, &mut rs);
     let _ = writeln!(rs, "#[cfg(test)]\npub const MODELS: &[&str] = &{names:?};");
-    diarizer("models.json", &v, engine, &mut rs);
+    diarizer(
+        "models.json",
+        &v,
+        engine,
+        &mut rs,
+        "diarize",
+        "DIARIZER",
+        "PKTITO_DIARIZER_PREVIEW",
+    );
+    // the speaker embedder, fetched with the diarizer, for speakers
+    // recognized across recordings (voices.rs)
+    diarizer(
+        "models.json",
+        &v,
+        engine,
+        &mut rs,
+        "embed",
+        "EMBEDDER",
+        "PKTITO_EMBEDDER_PREVIEW",
+    );
     credits("models.json", &v, &mut rs);
     std::fs::write(out, rs).expect("OUT_DIR/catalog.rs");
 }
@@ -354,9 +377,18 @@ fn credits(src: &str, v: &serde_json::Value, rs: &mut String) {
 /// edition's file; None where there is none. With PKTITO_DIARIZER_PREVIEW
 /// set, the first one whatever its status and needs: for building speakers
 /// into the app (PKT-27) before the entry goes stable with the engine that
-/// loads it. A release is built without it.
-fn diarizer(src: &str, v: &serde_json::Value, engine: [u64; 3], rs: &mut String) {
-    let any = env::var_os("PKTITO_DIARIZER_PREVIEW").is_some();
+/// loads it. A release is built without it. The same for the speaker
+/// embedder, its task "embed", as EMBEDDER, with PKTITO_EMBEDDER_PREVIEW.
+fn diarizer(
+    src: &str,
+    v: &serde_json::Value,
+    engine: [u64; 3],
+    rs: &mut String,
+    task: &str,
+    konst: &str,
+    preview: &str,
+) {
+    let any = env::var_os(preview).is_some();
     let s = |v: &serde_json::Value, what: &str| -> String {
         v.as_str()
             .unwrap_or_else(|| panic!("{src}: {what} isn't a string"))
@@ -367,7 +399,7 @@ fn diarizer(src: &str, v: &serde_json::Value, engine: [u64; 3], rs: &mut String)
         .unwrap_or_else(|| panic!("{src}: models"))
         .iter()
         .find(|m| {
-            m["task"].as_str() == Some("diarize")
+            m["task"].as_str() == Some(task)
                 && (any
                     || (m["status"].as_str() == Some("stable")
                         && m.get("needs").is_none_or(|n| {
@@ -377,7 +409,7 @@ fn diarizer(src: &str, v: &serde_json::Value, engine: [u64; 3], rs: &mut String)
                         })))
         });
     let Some(m) = found else {
-        let _ = writeln!(rs, "pub const DIARIZER: Option<Diarizer> = None;");
+        let _ = writeln!(rs, "pub const {konst}: Option<Diarizer> = None;");
         return;
     };
     let name = s(&m["name"], "a diarizer's name");
@@ -390,7 +422,7 @@ fn diarizer(src: &str, v: &serde_json::Value, engine: [u64; 3], rs: &mut String)
     let p = &cpu["model"];
     let _ = writeln!(
         rs,
-        "pub const DIARIZER: Option<Diarizer> = Some(Diarizer {{ name: {name:?}, license: {:?}, \
+        "pub const {konst}: Option<Diarizer> = Some(Diarizer {{ name: {name:?}, license: {:?}, \
          model: Part {{ file: {:?}, bytes: {}, sha256: {:?} }} }});",
         s(&m["license"], "a diarizer's license"),
         s(&p["file"], "a file"),
@@ -468,6 +500,7 @@ fn main() {
     println!("cargo:rerun-if-changed=native");
     println!("cargo:rerun-if-env-changed=QNN_SDK");
     println!("cargo:rerun-if-env-changed=PKTITO_DIARIZER_PREVIEW");
+    println!("cargo:rerun-if-env-changed=PKTITO_EMBEDDER_PREVIEW");
     // the catalog's models the app offers, and those of the made-up one
     // that holds it to the rules (catalog, rules)
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
