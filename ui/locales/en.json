@@ -144,7 +144,7 @@
   "setup.download_rest": "Download the {label} model\u00a0· {mb}\u00a0MB\u00a0to\u00a0go",
 
   "download.title": "Downloading the {label} model",
-  "download.title_speakers": "Downloading the speaker model",
+  "download.title_speakers": "Downloading the speaker models",
   "download.from_html": "{file} from {host}",
   "download.bar": "Model download",
   "download.bar_stopped": "Model download, stopped",
@@ -271,7 +271,7 @@
   "speakers.ready": "Speaker models ready",
   "speakers.finding": "Finding the speakers…",
   "speakers.limit": "Up to {n} speakers",
-  "speakers.limit_about": "The speaker model can tell up to {n} speakers apart. With more voices than that, some get mixed up.",
+  "speakers.limit_about": "pktito can tell up to {n} speakers apart. With more voices than that, some get mixed up.",
   "speakers.no_model": "The speaker models aren’t downloaded",
   "voices.open": "Saved speakers…",
   "voices.title": "Saved speakers",

@@ -677,12 +677,12 @@
     },
     "download_title_speakers": {
       "extractionState": "manual",
-      "comment": "the speaker model's download notification (Speakers)",
+      "comment": "the speaker models' download notification (Speakers)",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Downloading the speaker model"
+            "value": "Downloading the speaker models"
           }
         }
       }
@@ -1021,7 +1021,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This frees %1$@ MB. Downloading the speaker model again starts over."
+            "value": "This frees %1$@ MB. Downloading the speaker models again starts over."
           }
         }
       }
@@ -1032,7 +1032,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This frees %1$@ MB. Speakers already found stay, and you can download it again."
+            "value": "This frees %1$@ MB. Speakers already found stay, and you can download them again."
           }
         }
       }
@@ -1043,7 +1043,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Delete the speaker model?"
+            "value": "Delete the speaker models?"
           }
         }
       }
@@ -1299,7 +1299,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Speaker model"
+            "value": "Speaker models"
           }
         }
       }
@@ -1310,7 +1310,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "pktito is using the speaker model. Try again when it's done."
+            "value": "pktito is using the speaker models. Try again when it's done."
           }
         }
       }
@@ -2458,12 +2458,12 @@
     },
     "speakers_ask_about": {
       "extractionState": "manual",
-      "comment": "%2$d is how many speakers the model tells apart: 8",
+      "comment": "no count of the models and no maker's name: the words hold whatever the set comes to hold",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "To tell the speakers apart, pktito needs a second open-source AI model from NVIDIA (%1$@ MB). It handles up to %2$lld speakers. Download it now?"
+            "value": "To tell the speakers apart, pktito needs its speaker models: open-source AI models that run on this device (%1$@ MB). They handle up to %2$lld speakers. Download them now?"
           }
         }
       }
@@ -2474,7 +2474,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Download the speaker model"
+            "value": "Download the speaker models"
           }
         }
       }
@@ -2541,7 +2541,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Downloading the speaker model, %1$lld%%"
+            "value": "Downloading the speaker models, %1$lld%%"
           }
         }
       }
@@ -2620,7 +2620,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The speaker model can tell up to %1$lld speakers apart. With more voices than that, some get mixed up."
+            "value": "pktito can tell up to %1$lld speakers apart. With more voices than that, some get mixed up."
           }
         }
       }
@@ -2675,7 +2675,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The speaker model isn’t downloaded"
+            "value": "The speaker models aren’t downloaded"
           }
         }
       }
@@ -2698,7 +2698,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Speaker model ready"
+            "value": "Speaker models ready"
           }
         }
       }

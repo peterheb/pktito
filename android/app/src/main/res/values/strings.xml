@@ -196,11 +196,11 @@
     <string name="manage_ask_part_title">Delete the paused download?</string>
     <string name="manage_ask_part_text">This frees %1$s&#160;MB. Downloading the %2$s model again starts over.</string>
     <string name="manage_cant_delete">Couldn\'t delete the model</string>
-    <string name="manage_speakers">Speaker model</string>
-    <string name="manage_ask_speakers_title">Delete the speaker model?</string>
-    <string name="manage_ask_speakers_text">This frees %1$s&#160;MB. Speakers already found stay, and you can download it again.</string>
-    <string name="manage_ask_speakers_part_text">This frees %1$s&#160;MB. Downloading the speaker model again starts over.</string>
-    <string name="manage_speakers_busy">pktito is using the speaker model. Try again when it\'s done.</string>
+    <string name="manage_speakers">Speaker models</string>
+    <string name="manage_ask_speakers_title">Delete the speaker models?</string>
+    <string name="manage_ask_speakers_text">This frees %1$s&#160;MB. Speakers already found stay, and you can download them again.</string>
+    <string name="manage_ask_speakers_part_text">This frees %1$s&#160;MB. Downloading the speaker models again starts over.</string>
+    <string name="manage_speakers_busy">pktito is using the speaker models. Try again when it\'s done.</string>
     <!-- the NPU's edition offered for a model downloaded for the processor
          (manage.faster, manage.faster_text, manage.get), the device by its
          kind, as iOS's name an iPhone or an iPad: a computer where Android
@@ -247,8 +247,8 @@
     <string name="setup_download">Download the %1$s model&#160;· %2$s&#160;MB</string>
     <string name="setup_download_rest">Download the %1$s model&#160;· %2$s&#160;MB&#160;to&#160;go</string>
     <string name="download_title">Downloading the %1$s model</string>
-    <!-- the speaker model's download notification (Speakers) -->
-    <string name="download_title_speakers">Downloading the speaker model</string>
+    <!-- the speaker models' download notification (Speakers) -->
+    <string name="download_title_speakers">Downloading the speaker models</string>
     <string name="download_from">%1$s from %2$s</string><!-- download.from_html -->
     <string name="download_bar">Model download</string>
     <string name="download_bar_stopped">Model download, stopped</string>
@@ -324,16 +324,17 @@
     <string name="speakers_moved">Moved to %1$s</string>
     <string name="speakers_joined">Joined %1$s</string>
     <string name="speakers_undo">Undo</string>
-    <string name="speakers_ask_title">Download the speaker model</string>
-    <!-- %1$s is the model's size in MB, a whole number: 100 -->
-    <!-- %2$d is how many speakers the model tells apart: 8 -->
-    <string name="speakers_ask_about">To tell the speakers apart, pktito needs a second open-source AI model from NVIDIA (%1$s&#160;MB). It handles up to %2$d speakers. Download it now?</string>
+    <string name="speakers_ask_title">Download the speaker models</string>
+    <!-- %1$s is the models' size in MB, a whole number: 100 -->
+    <!-- %2$d is how many speakers they tell apart: 8 -->
+    <!-- no count of the models and no maker's name: the words hold whatever the set comes to hold -->
+    <string name="speakers_ask_about">To tell the speakers apart, pktito needs its speaker models: open-source AI models that run on this device (%1$s&#160;MB). They handle up to %2$d speakers. Download them now?</string>
     <string name="speakers_download">Download</string>
-    <string name="speakers_downloading">Downloading the speaker model, %1$d%%</string>
-    <string name="speakers_ready">Speaker model ready</string>
+    <string name="speakers_downloading">Downloading the speaker models, %1$d%%</string>
+    <string name="speakers_ready">Speaker models ready</string>
     <string name="speakers_finding">Finding the speakers…</string>
     <!-- the (i) after the names with all of the model's speakers in use; %1$d is 8 -->
     <string name="speakers_limit">Up to %1$d speakers</string>
-    <string name="speakers_limit_about">The speaker model can tell up to %1$d speakers apart. With more voices than that, some get mixed up.</string>
-    <string name="speakers_no_model">The speaker model isn’t downloaded</string>
+    <string name="speakers_limit_about">pktito can tell up to %1$d speakers apart. With more voices than that, some get mixed up.</string>
+    <string name="speakers_no_model">The speaker models aren’t downloaded</string>
 </resources>

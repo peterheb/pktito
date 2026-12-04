@@ -152,11 +152,11 @@
     <string name="manage_ask_part_title">[Ďęłęțę țhę pąűșęď ďőwńłőąď? ····· ··]</string>
     <string name="manage_ask_part_text">[Țhįș fřęęș %1$s&#160;MB. Ďőwńłőąďįńg țhę %2$s mőďęł ągąįń șțąřțș ővęř. ····· ····· ··]</string>
     <string name="manage_cant_delete">[Čőűłďń\'ț ďęłęțę țhę mőďęł ····· ·]</string>
-    <string name="manage_speakers">[Șpęąkęř mőďęł ·····]</string>
-    <string name="manage_ask_speakers_title">[Ďęłęțę țhę șpęąkęř mőďęł? ····· ·]</string>
-    <string name="manage_ask_speakers_text">[Țhįș fřęęș %1$s&#160;MB. Șpęąkęřș ąłřęąďý főűńď șțąý, ąńď ýőű čąń ďőwńłőąď įț ągąįń. ····· ····· ····· ··]</string>
-    <string name="manage_ask_speakers_part_text">[Țhįș fřęęș %1$s&#160;MB. Ďőwńłőąďįńg țhę șpęąkęř mőďęł ągąįń șțąřțș ővęř. ····· ····· ····]</string>
-    <string name="manage_speakers_busy">[pkțįțő įș űșįńg țhę șpęąkęř mőďęł. Țřý ągąįń whęń įț\'ș ďőńę. ····· ····· ···]</string>
+    <string name="manage_speakers">[Șpęąkęř mőďęłș ······]</string>
+    <string name="manage_ask_speakers_title">[Ďęłęțę țhę șpęąkęř mőďęłș? ····· ··]</string>
+    <string name="manage_ask_speakers_text">[Țhįș fřęęș %1$s&#160;MB. Șpęąkęřș ąłřęąďý főűńď șțąý, ąńď ýőű čąń ďőwńłőąď țhęm ągąįń. ····· ····· ····· ··]</string>
+    <string name="manage_ask_speakers_part_text">[Țhįș fřęęș %1$s&#160;MB. Ďőwńłőąďįńg țhę șpęąkęř mőďęłș ągąįń șțąřțș ővęř. ····· ····· ·····]</string>
+    <string name="manage_speakers_busy">[pkțįțő įș űșįńg țhę șpęąkęř mőďęłș. Țřý ągąįń whęń įț\'ș ďőńę. ····· ····· ···]</string>
     <string name="manage_faster_phone">[Fąșțęř őń țhįș phőńę ····· ···]</string>
     <string name="manage_faster_tablet">[Fąșțęř őń țhįș țąbłęț ······]</string>
     <string name="manage_faster_computer">[Fąșțęř őń țhįș čőmpűțęř ····· ·]</string>
@@ -194,7 +194,7 @@
     <string name="setup_download">[Ďőwńłőąď țhę %1$s mőďęł&#160;· %2$s&#160;MB ····· ·]</string>
     <string name="setup_download_rest">[Ďőwńłőąď țhę %1$s mőďęł&#160;· %2$s&#160;MB&#160;țő&#160;gő ····· ··]</string>
     <string name="download_title">[Ďőwńłőąďįńg țhę %1$s mőďęł ······]</string>
-    <string name="download_title_speakers">[Ďőwńłőąďįńg țhę șpęąkęř mőďęł ····· ···]</string>
+    <string name="download_title_speakers">[Ďőwńłőąďįńg țhę șpęąkęř mőďęłș ····· ···]</string>
     <string name="download_from">[%1$s fřőm %2$s ···]</string>
     <string name="download_bar">[Mőďęł ďőwńłőąď ······]</string>
     <string name="download_bar_stopped">[Mőďęł ďőwńłőąď, șțőppęď ····· ·]</string>
@@ -260,13 +260,13 @@
     <string name="speakers_moved">[Mővęď țő %1$s ······]</string>
     <string name="speakers_joined">[Jőįńęď %1$s ····]</string>
     <string name="speakers_undo">[Űńďő ·]</string>
-    <string name="speakers_ask_title">[Ďőwńłőąď țhę șpęąkęř mőďęł ····· ··]</string>
-    <string name="speakers_ask_about">[Țő țęłł țhę șpęąkęřș ąpąřț, pkțįțő ńęęďș ą șęčőńď őpęń-șőűřčę ĄĮ mőďęł fřőm ŃVĮĎĮĄ (%1$s&#160;MB). Įț hąńďłęș űp țő %2$d șpęąkęřș. Ďőwńłőąď įț ńőw? ····· ····· ····· ····· ····· ····· ·]</string>
+    <string name="speakers_ask_title">[Ďőwńłőąď țhę șpęąkęř mőďęłș ····· ··]</string>
+    <string name="speakers_ask_about">[Țő țęłł țhę șpęąkęřș ąpąřț, pkțįțő ńęęďș įțș șpęąkęř mőďęłș: őpęń-șőűřčę ĄĮ mőďęłș țhąț řűń őń țhįș ďęvįčę (%1$s&#160;MB). Țhęý hąńďłę űp țő %2$d șpęąkęřș. Ďőwńłőąď țhęm ńőw? ····· ····· ····· ····· ····· ····· ····· ···]</string>
     <string name="speakers_download">[Ďőwńłőąď ·····]</string>
-    <string name="speakers_downloading">[Ďőwńłőąďįńg țhę șpęąkęř mőďęł, %1$d%% ····· ····]</string>
-    <string name="speakers_ready">[Șpęąkęř mőďęł řęąďý ····· ···]</string>
+    <string name="speakers_downloading">[Ďőwńłőąďįńg țhę șpęąkęř mőďęłș, %1$d%% ····· ····]</string>
+    <string name="speakers_ready">[Șpęąkęř mőďęłș řęąďý ····· ···]</string>
     <string name="speakers_finding">[Fįńďįńg țhę șpęąkęřș… ······]</string>
     <string name="speakers_limit">[Űp țő %1$d șpęąkęřș ······]</string>
-    <string name="speakers_limit_about">[Țhę șpęąkęř mőďęł čąń țęłł űp țő %1$d șpęąkęřș ąpąřț. Wįțh mőřę vőįčęș țhąń țhąț, șőmę gęț mįxęď űp. ····· ····· ····· ····· ··]</string>
-    <string name="speakers_no_model">[Țhę șpęąkęř mőďęł įșń’ț ďőwńłőąďęď ····· ·····]</string>
+    <string name="speakers_limit_about">[pkțįțő čąń țęłł űp țő %1$d șpęąkęřș ąpąřț. Wįțh mőřę vőįčęș țhąń țhąț, șőmę gęț mįxęď űp. ····· ····· ····· ·····]</string>
+    <string name="speakers_no_model">[Țhę șpęąkęř mőďęłș ąřęń’ț ďőwńłőąďęď ····· ······]</string>
 </resources>
