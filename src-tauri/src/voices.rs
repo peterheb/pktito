@@ -415,10 +415,10 @@ fn settle(data: &Path, id: &str) -> Result<Option<Renamed>, String> {
 /// The names a file's earlier transcript had, for its new one's speakers:
 /// the file transcribed again, or its speakers found again, keeps the
 /// names its speakers were given by hand, with no voice matched. A speaker
-/// with one clean clip, or none, is never recognized (pk_voice_name wants
-/// two), and came back as Speaker 4 from the file he had just been named
-/// in (Peter's 9950X, 2026-12-04: "What did I do wrong?"; of that episode's
-/// six speakers four had at most three clean stretches).
+/// with no clean clip is never recognized, nor one whose only clip is not
+/// near enough (pk_voice_name), and came back as Speaker 4 from the file
+/// he had just been named in (Peter's 9950X, 2026-12-04: "What did I do
+/// wrong?"; that episode's two soundbites are 6 s and 7 s of speech).
 ///
 /// A new speaker is the old one most of their speech was (half their
 /// stretches' time or more, the same recording heard twice being the same
@@ -1269,6 +1269,28 @@ mod tests {
     fn settled(data: &Path, id: &str) -> Option<Renamed> {
         let _g = LOCK.lock().unwrap();
         settle(data, id).unwrap()
+    }
+
+    /// A speaker heard in one clip, a soundbite of a few seconds, is
+    /// recognized by it when it is near enough (pk_voice_name's cutoff for
+    /// one clip), and saved by it when named.
+    #[test]
+    fn one_clip_is_enough_when_near() {
+        let data = tmp("one");
+        let one = |n: u32, k: usize, c: f32| Voice {
+            clips: vec![near(k, c)],
+            ..voice(n, k)
+        };
+        heard(&data, "1", vec![one(1, 0, 0.9)]);
+        rename(&data, "1", &["Donald"]);
+        assert_eq!(load_store(&data).people.len(), 1, "saved from one clip");
+        // the same voice, and one at a cosine of about 0.5 with it
+        heard(&data, "2", vec![one(1, 0, 0.9), one(2, 0, 0.1)]);
+        let r = settled(&data, "2").unwrap();
+        assert_eq!(r.names, ["Donald", ""]);
+        assert_eq!(r.proposed, [1]);
+        assert_eq!(voice_of(&data, "2", 2).person, None);
+        let _ = fs::remove_dir_all(&data);
     }
 
     /// A file transcribed again keeps the names given by hand, a speaker
