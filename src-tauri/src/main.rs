@@ -888,6 +888,9 @@ fn download_diarizer(app: AppHandle, state: State<'_, AppState>) -> Result<(), P
 struct Found {
     segments: Vec<transcribe::Segment>,
     stretches: Vec<transcribe::Stretch>,
+    /// The names its speakers had by hand before, if they were found
+    /// before (voices::carry).
+    names: Vec<String>,
     diarizer: String,
 }
 
@@ -960,10 +963,13 @@ fn speakers_of(app: &AppHandle, id: &str) -> Result<Found, Problem> {
     )?;
     drop(slot);
     // named though it found no one: the JSON's "speakers": []
+    // and the names its speakers had, if they were found before
+    let (mut segments, mut stretches) = (segments, stretches);
+    let names = voices::carry(&data, &t, id, &mut segments, &mut stretches);
     t.diarizer = heard_by;
     t.segments = segments;
     t.stretches = stretches;
-    t.names = Vec::new();
+    t.names = names;
     // found because they were asked for: shown
     t.hidden = false;
     recent::replace(&data, &t)?;
@@ -971,6 +977,7 @@ fn speakers_of(app: &AppHandle, id: &str) -> Result<Found, Problem> {
     Ok(Found {
         segments: t.segments,
         stretches: t.stretches,
+        names: t.names,
         diarizer: t.diarizer,
     })
 }
@@ -1248,6 +1255,10 @@ struct JobEvent {
     /// With speakers, once it is done: each speaker's stretches of speech,
     /// for the speaker bar; the segments say whose each is as they come.
     stretches: Vec<transcribe::Stretch>,
+    /// And the names the file's speakers were given by hand in its
+    /// transcript of before (voices::carry).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    names: Vec<String>,
     /// And the diarizer that found them, its model's name, for the JSON.
     diarizer: String,
     /// An error: what happened.
@@ -1564,13 +1575,22 @@ fn job(app: &AppHandle, id: u32, path: &Path) {
                 size,
                 modified,
             };
+            // the names the file's speakers were given in its transcript of
+            // before, which this one takes the place of (voices::carry)
+            let (mut segments, mut stretches) = (segments, stretches);
+            let names = recent::list(&data)
+                .into_iter()
+                .find(|i| i.path == path)
+                .and_then(|i| recent::load(&data, &i.id).ok())
+                .map(|old| voices::carry(&data, &old, &key, &mut segments, &mut stretches))
+                .unwrap_or_default();
             let kept = recent::add(
                 &data,
                 &recent::Transcript {
                     item,
                     peaks,
                     segments: segments.clone(),
-                    names: Vec::new(),
+                    names: names.clone(),
                     stretches: stretches.clone(),
                     diarizer: heard_by.clone(),
                     hidden: false,
@@ -1602,6 +1622,7 @@ fn job(app: &AppHandle, id: u32, path: &Path) {
                 model: name,
                 recent: kept.ok().map(|_| key),
                 stretches,
+                names,
                 diarizer: heard_by,
                 ..Default::default()
             });

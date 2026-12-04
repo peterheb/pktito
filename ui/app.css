@@ -903,6 +903,12 @@ html[data-side] .pk-side {
 html[data-side] .pk-recent {
   flex: 1 1 auto;
 }
+/* the row of what is under way is the click's, not what is in it, which
+   changes with each event of the transcription (app.js, updateLive) */
+.pk-recent [data-live] > *,
+.pk-recent [data-batch] > * {
+  pointer-events: none;
+}
 /* The list is the side's one scroll. Where scrollbars take room (macOS set
    to show them, Windows), the list's hung beside its rows 19 px past their
    column, 3 more than the side's padding, and the side beside a file, fixed

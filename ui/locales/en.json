@@ -95,7 +95,7 @@
   "manage.ask_part_text": "This frees {mb}\u00a0MB. Downloading the {label} model again starts over.",
   "manage.busy": "pktito is transcribing with this model. Stop it first.",
   "manage.speakers": "Speaker models",
-  "manage.speakers_more": "One more model for this version\u00a0· {mb}\u00a0MB",
+  "manage.speakers_more": "Update required\u00a0· {mb}\u00a0MB",
   "manage.ask_speakers_title": "Delete the speaker models?",
   "manage.ask_speakers_text": "This frees {mb}\u00a0MB. Speakers already found stay, and you can download them again.",
   "manage.ask_speakers_part_text": "This frees {mb}\u00a0MB. Downloading the speaker models again starts over.",
@@ -116,7 +116,7 @@
   "offers.faster": "This Mac’s Neural Engine can run the {label} model faster.",
   "offers.faster_pc": "This PC’s NPU can run the {label} model faster.",
   "offers.update": "A newer build of the {label} model is available.",
-  "offers.speakers": "Speakers is off: this version needs one more speaker model.",
+  "offers.speakers": "Speakers is off: updated model files are required for this version.",
   "offers.several": {
     "one": "{n} model update is available.",
     "other": "{n} model updates are available."
@@ -264,8 +264,8 @@
   "speakers.undo": "Undo",
   "speakers.ask_title": "Download the speaker models",
   "speakers.ask_about": "To tell the speakers apart, pktito needs its speaker models: open-source AI models that run on this computer ({mb}\u00a0MB). They handle up to {n} speakers. Download them now?",
-  "speakers.ask_more_title": "Speakers needs one more model",
-  "speakers.ask_more": "This version of pktito needs one more speaker model ({mb}\u00a0MB) before it can tell the speakers apart. Download it now?",
+  "speakers.ask_more_title": "Update the speaker models",
+  "speakers.ask_more": "Updated model files are required to use Speakers with this version ({mb}\u00a0MB). Download them now?",
   "speakers.download": "Download",
   "speakers.downloading": "Downloading the speaker models, {pct}%",
   "speakers.ready": "Speaker models ready",

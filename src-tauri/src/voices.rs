@@ -401,6 +401,107 @@ fn settle(data: &Path, id: &str) -> Result<Option<Renamed>, String> {
     Ok(changed.then(|| renamed(id, &t.names, &h)))
 }
 
+/// The names a file's earlier transcript had, for its new one's speakers:
+/// the file transcribed again, or its speakers found again, keeps the
+/// names its speakers were given by hand, with no voice matched. A speaker
+/// with one clean clip, or none, is never recognized (pk_voice_name wants
+/// two), and came back as Speaker 4 from the file he had just been named
+/// in (Peter's 9950X, 2026-12-04: "What did I do wrong?"; of that episode's
+/// six speakers four had at most three clean stretches).
+///
+/// A new speaker is the old one most of their speech was (half their
+/// stretches' time or more, the same recording heard twice being the same
+/// stretches), and takes that one's name where it was given by hand: one
+/// recognized is recognized again, or not, by the rule. New speakers who
+/// were one old speaker, joined by hand then, are joined now, their turns
+/// the lowest-numbered's (as the window's join). A name that is text
+/// alone, its person forgotten, is not carried: settle would save the
+/// person again from it. The people saved from the old transcript's
+/// speakers are saved from the new one's (to; the same transcript where
+/// its speakers were found again, numbered as they are now). The names,
+/// by speaker; none where none carry.
+pub fn carry(
+    data: &Path,
+    old: &recent::Transcript,
+    to: &str,
+    segments: &mut [crate::transcribe::Segment],
+    stretches: &mut [Stretch],
+) -> Vec<String> {
+    let _lock = LOCK.lock().unwrap();
+    // recognized, or text alone: not names given by hand to carry
+    let left: Vec<u32> = load_heard(data, &old.item.id)
+        .map(|h| {
+            h.voices
+                .iter()
+                .filter(|v| v.proposed || v.text)
+                .map(|v| v.speaker)
+                .collect()
+        })
+        .unwrap_or_default();
+    let last = |g: &[Stretch]| g.iter().map(|g| g.speaker).max().unwrap_or(0) as usize;
+    let (n, m) = (last(stretches), last(&old.stretches));
+    let mut names = vec![String::new(); n];
+    if n == 0 || m == 0 || old.names.iter().all(|x| x.trim().is_empty()) {
+        return Vec::new();
+    }
+    // the time each new speaker speaks, and with each old one
+    let (mut total, mut with) = (vec![0.0; n + 1], vec![vec![0.0; m + 1]; n + 1]);
+    for g in stretches.iter().filter(|g| g.speaker > 0) {
+        total[g.speaker as usize] += g.end - g.start;
+        for h in old.stretches.iter().filter(|h| h.speaker > 0) {
+            let both = g.end.min(h.end) - g.start.max(h.start);
+            if both > 0.0 {
+                with[g.speaker as usize][h.speaker as usize] += both;
+            }
+        }
+    }
+    // old speaker -> the first new speaker who was them
+    let mut was: Vec<(u32, u32)> = Vec::new();
+    for s in 1..=n {
+        let Some(o) = (1..=m).max_by(|a, b| with[s][*a].total_cmp(&with[s][*b])) else {
+            continue;
+        };
+        if total[s] <= 0.0 || with[s][o] * 2.0 < total[s] {
+            continue;
+        }
+        let (s, o) = (s as u32, o as u32);
+        let name = name_of(&old.names, o).trim();
+        if name.is_empty() || left.contains(&o) {
+            continue;
+        }
+        names[s as usize - 1] = name.to_string();
+        match was.iter().find(|w| w.0 == o) {
+            Some(&(_, first)) => {
+                for seg in segments.iter_mut().filter(|x| x.speaker == Some(s)) {
+                    seg.speaker = Some(first);
+                }
+                for g in stretches.iter_mut().filter(|g| g.speaker == s) {
+                    g.speaker = first;
+                }
+            }
+            None => was.push((o, s)),
+        }
+    }
+    if names.iter().all(|x| x.is_empty()) {
+        return Vec::new();
+    }
+    let mut store = load_store(data);
+    let mut moved = false;
+    for v in store.people.iter_mut().flat_map(|p| p.voices.iter_mut()) {
+        let now = was
+            .iter()
+            .find(|w| v.from == old.item.id && w.0 == v.speaker);
+        if let Some(&(_, s)) = now.filter(|w| to != old.item.id || w.1 != v.speaker) {
+            (v.from, v.speaker) = (to.to_string(), s);
+            moved = true;
+        }
+    }
+    if moved {
+        let _ = save_store(data, &store);
+    }
+    names
+}
+
 fn renamed(id: &str, names: &[String], h: &Heard) -> Renamed {
     Renamed {
         recent: id.to_string(),
@@ -1157,6 +1258,127 @@ mod tests {
     fn settled(data: &Path, id: &str) -> Option<Renamed> {
         let _g = LOCK.lock().unwrap();
         settle(data, id).unwrap()
+    }
+
+    /// A file transcribed again keeps the names given by hand, a speaker
+    /// with one clip or none too; a recognized name is the rule's to give
+    /// again; speakers who were one are one; and the people are saved from
+    /// the new transcript's speakers, with no voice added.
+    #[test]
+    fn a_file_transcribed_again_keeps_its_names() {
+        let data = tmp("carry");
+        let st = |a: f64, b: f64, n: u32| Stretch {
+            start: a,
+            end: b,
+            speaker: n,
+        };
+        let one = |n: u32, k: usize| Voice {
+            clips: vec![near(k, 0.9)],
+            ..voice(n, k)
+        };
+        // 3 has one clean clip and 4 none: neither is ever recognized
+        let voices = || vec![voice(1, 0), voice(2, 1), one(3, 2)];
+        heard(&data, "1", voices());
+        let mut old = recent::load(&data, "1").unwrap();
+        old.stretches = vec![
+            st(0.0, 10.0, 1),
+            st(10.0, 20.0, 2),
+            st(20.0, 30.0, 1),
+            st(30.0, 33.0, 3),
+            st(33.0, 35.0, 4),
+        ];
+        recent::replace(&data, &old).unwrap();
+        rename(&data, "1", &["Kara", "Scott", "Donald", "Ed"]);
+        assert_eq!(load_store(&data).people.len(), 3, "Ed has no clip to save");
+        // Scott as if recognized, not named by hand
+        let mut h = load_heard(&data, "1").unwrap();
+        h.voices[1].proposed = true;
+        save_heard(&data, "1", &h).unwrap();
+        let old = recent::load(&data, "1").unwrap();
+
+        // heard again: the same stretches, but 20-30 s a speaker of its own
+        let mut stretches = vec![
+            st(0.0, 10.0, 1),
+            st(10.0, 20.0, 2),
+            st(20.0, 30.0, 5),
+            st(30.0, 33.0, 3),
+            st(33.0, 35.0, 4),
+        ];
+        let mut segments: Vec<crate::transcribe::Segment> = stretches
+            .iter()
+            .map(|g| crate::transcribe::Segment {
+                start: g.start,
+                end: g.end,
+                text: String::new(),
+                words: Vec::new(),
+                speaker: Some(g.speaker),
+            })
+            .collect();
+        let names = carry(&data, &old, "2", &mut segments, &mut stretches);
+        assert_eq!(names, ["Kara", "", "Donald", "Ed", "Kara"]);
+        assert_eq!(
+            segments
+                .iter()
+                .map(|s| s.speaker.unwrap())
+                .collect::<Vec<_>>(),
+            [1, 2, 1, 3, 4]
+        );
+        assert_eq!(stretches[2].speaker, 1);
+        let s = load_store(&data);
+        let from = |name: &str| {
+            let v = &s.people.iter().find(|p| p.name == name).unwrap().voices;
+            (v.len(), v[0].from.clone(), v[0].speaker)
+        };
+        assert_eq!(from("Kara"), (1, "2".to_string(), 1));
+        assert_eq!(from("Donald"), (1, "2".to_string(), 3));
+        assert_eq!(from("Scott"), (1, "1".to_string(), 2), "not carried");
+
+        // the new transcript in the old one's place, its speakers heard
+        heard(&data, "2", voices());
+        let mut t = recent::load(&data, "2").unwrap();
+        (t.names, t.stretches) = (names, stretches);
+        recent::replace(&data, &t).unwrap();
+        let r = settled(&data, "2").unwrap();
+        assert_eq!(r.names, ["Kara", "Scott", "Donald", "Ed", "Kara"]);
+        assert_eq!(r.proposed, [2], "Scott is recognized again");
+        let s = load_store(&data);
+        assert_eq!(s.people.len(), 3);
+        assert!(
+            s.people.iter().all(|p| p.voices.len() == 1),
+            "no voice added"
+        );
+        assert!(voice_of(&data, "2", 3).person.is_some(), "one clip, named");
+
+        // speakers found again on the same transcript, numbered the other
+        // way round: the people's voices are the speakers as numbered now
+        heard(&data, "4", vec![voice(1, 3), voice(2, 4)]);
+        let mut again = recent::load(&data, "4").unwrap();
+        again.stretches = vec![st(0.0, 5.0, 1), st(5.0, 9.0, 2)];
+        recent::replace(&data, &again).unwrap();
+        rename(&data, "4", &["Ann", "Bo"]);
+        // and Bo forgotten: a name that is text alone
+        let mut s = load_store(&data);
+        s.people.retain(|p| p.name != "Bo");
+        save_store(&data, &s).unwrap();
+        let mut h = load_heard(&data, "4").unwrap();
+        (h.voices[1].person, h.voices[1].text) = (None, true);
+        save_heard(&data, "4", &h).unwrap();
+        let again = recent::load(&data, "4").unwrap();
+        let mut turned = vec![st(0.0, 5.0, 2), st(5.0, 9.0, 1)];
+        let names = carry(&data, &again, "4", &mut [], &mut turned);
+        assert_eq!(names, ["", "Ann"], "Bo's name is not carried");
+        let s = load_store(&data);
+        let ann = &s.people.iter().find(|p| p.name == "Ann").unwrap().voices;
+        assert_eq!(
+            (ann.len(), ann[0].from.as_str(), ann[0].speaker),
+            (1, "4", 2)
+        );
+
+        // nothing named before: nothing carried
+        let mut none = old;
+        none.names = Vec::new();
+        assert!(carry(&data, &none, "3", &mut segments, &mut t.stretches).is_empty());
+        let _ = fs::remove_dir_all(&data);
     }
 
     /// Nothing asked: named in one transcript, recognized in the next. No

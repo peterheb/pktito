@@ -757,7 +757,7 @@ function renderManage() {
       rows.push(
         `<li><div class="pk-kept-text"><span class="pk-ui" id="offer-speakers">${esc(t("manage.speakers"))}</span>` +
           `<small class="pk-small">${esc(t("manage.speakers_more", { mb: num(mb(d.need)) }))}</small></div>` +
-          `<button class="pk-btn" type="button" data-speakers-get="1" aria-describedby="offer-speakers">${esc(t("manage.get"))}</button></li>`,
+          `<button class="pk-btn" type="button" data-speakers-get="1" aria-describedby="offer-speakers">${esc(t("manage.update_get"))}</button></li>`,
       );
   }
   if (d && d.kept && spkBusy !== "downloading") {
@@ -1375,10 +1375,17 @@ function updateLive(f) {
   const at = batch ? "[data-batch]" : `[data-live="${f.id}"]`,
     row = $("recent-list").querySelector(at);
   if (!row) return renderReady();
-  const focused = document.activeElement === row,
-    open = row.getAttribute("aria-current") === "true";
-  row.parentNode.outerHTML = batch ? batchRowHtml(open) : liveHtml(f, open);
-  if (focused) $("recent-list").querySelector(at).focus();
+  // The row stays and what is in it changes: made again whole with each
+  // of a transcription's events, several a second, it was gone between a
+  // click's press and its release, which then clicked nothing, and the
+  // file under way could not be gone back to until it was done (Peter's
+  // 9950X, 2026-12-04). What is in it takes no click of its own (app.css).
+  const open = row.getAttribute("aria-current") === "true",
+    made = document.createElement("template");
+  made.innerHTML = batch ? batchRowHtml(open) : liveHtml(f, open);
+  const next = made.content.querySelector(".pk-row");
+  row.title = next.title;
+  row.innerHTML = next.innerHTML;
 }
 
 async function openRecent(id) {
@@ -1534,6 +1541,18 @@ $("clear-recent").onclick = async (e) => {
   try {
     await invoke("clear_recent");
     recent = [];
+    // and the transcripts open go with the list they were on: one left
+    // open was a row of a list that said it was empty, saved nowhere
+    // (Peter's 9950X, 2026-12-04: "it confuses the UI and sticks around
+    // and stays open"). What is waiting or under way goes on.
+    if (batch) {
+      if (!files.some(live)) closeFiles();
+    } else for (const f of files.filter((x) => !live(x))) dropFile(f);
+    if (!files.length || (!batch && !current())) {
+      home = true;
+      sel = null;
+    }
+    mainKey = "";
     render();
   } catch (e) {
     toastErr(e);
@@ -1762,6 +1781,8 @@ listen("job", (e) => {
       model: j.model,
       recentId: j.recent,
       stretches: j.stretches || [],
+      // the names its speakers had in the file's transcript of before
+      names: j.names || [],
       diarizer: j.diarizer || "",
     });
     finished(f);
@@ -4207,7 +4228,7 @@ async function findSpeakers(f) {
       segments: r.segments,
       stretches: r.stretches,
       diarizer: r.diarizer || "",
-      names: [],
+      names: r.names || [],
       hidden: false,
     });
   } catch (e) {
