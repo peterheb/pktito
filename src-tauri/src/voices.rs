@@ -1272,8 +1272,9 @@ mod tests {
     }
 
     /// A speaker heard in one clip, a soundbite of a few seconds, is
-    /// recognized by it when it is near enough (pk_voice_name's cutoff for
-    /// one clip), and saved by it when named.
+    /// recognized by it when it is near enough, or less near and well
+    /// clear of everyone else (pk_voice_name's rule for one clip), and
+    /// saved by it when named.
     #[test]
     fn one_clip_is_enough_when_near() {
         let data = tmp("one");
@@ -1281,15 +1282,25 @@ mod tests {
             clips: vec![near(k, c)],
             ..voice(n, k)
         };
-        heard(&data, "1", vec![one(1, 0, 0.9)]);
-        rename(&data, "1", &["Donald"]);
-        assert_eq!(load_store(&data).people.len(), 1, "saved from one clip");
-        // the same voice, and one at a cosine of about 0.5 with it
+        heard(&data, "1", vec![one(1, 0, 0.9), one(2, 1, 0.9)]);
+        rename(&data, "1", &["Donald", "Kara"]);
+        assert_eq!(load_store(&data).people.len(), 2, "saved from one clip");
+        // the same voice; and one at about 0.52 with it and 0.43 with Kara
         heard(&data, "2", vec![one(1, 0, 0.9), one(2, 0, 0.1)]);
         let r = settled(&data, "2").unwrap();
         assert_eq!(r.names, ["Donald", ""]);
         assert_eq!(r.proposed, [1]);
         assert_eq!(voice_of(&data, "2", 2).person, None);
+        // at about 0.50 with it and nowhere near Kara
+        let mut clear = vec![0f32; 8];
+        clear[0] = 0.55;
+        clear[6] = (1f32 - 0.55 * 0.55).sqrt();
+        let lone = Voice {
+            clips: vec![clear],
+            ..voice(1, 0)
+        };
+        heard(&data, "3", vec![lone]);
+        assert_eq!(settled(&data, "3").unwrap().names, ["Donald"]);
         let _ = fs::remove_dir_all(&data);
     }
 
