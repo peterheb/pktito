@@ -55,6 +55,7 @@
 #include "kernels.h"
 #include "model.h"
 #include "os.h"
+#include "passes.h"
 #include "pool.h"
 #include "vmath.h"
 
@@ -68,6 +69,7 @@
 #define EMB_MAX_SECONDS 600
 #define LIN_P 64                 /* positions a product takes at once through scratch */
 #define ATT_Q 16                 /* queries an attention item takes */
+#define EMB_THREADS 8            /* the most threads a default takes (pk_embed_new) */
 
 static uint32_t up16(uint32_t x) { return (x + 15) & ~15u; }
 
@@ -165,10 +167,17 @@ static void lin_rows(const void *arg, size_t p0, size_t p1, int th) {
     }
 }
 
-static void linear(pk_embed *e, float *out, size_t os, const pk_lin *l, const float *bias, const float *x,
-                   size_t xs, size_t P, int relu) {
+static void linear_on(pk_embed *e, float *out, size_t os, const pk_lin *l, const float *bias, const float *x,
+                      size_t xs, size_t P, int relu) {
     lin_job j = { e, out, os, xs, l, bias, x, relu };
     on_rows(e, P, (grain(e, P, 16) + 15) & ~(size_t)15, lin_rows, &j);
+}
+
+/* the network's products, a stage of the profile; the features' are
+ * linear_on's, in theirs */
+static void linear(pk_embed *e, float *out, size_t os, const pk_lin *l, const float *bias, const float *x,
+                   size_t xs, size_t P, int relu) {
+    PROF(PK_P_LIN, linear_on(e, out, os, l, bias, x, xs, P, relu));
 }
 
 /* ------------------------------------------------- the other operations --- */
@@ -191,7 +200,8 @@ static void dw_rows(const void *arg, size_t t0, size_t t1, int th) {
 static void dwconv(pk_embed *e, float *out, const float *x, uint32_t T, uint32_t F, uint32_t C, int depthwise,
                    const float *w, const float *b, uint32_t kt, uint32_t kf) {
     dw_job j = { out, x, w, b, T, F, C, kt, kf, depthwise };
-    on_rows(e, T, grain(e, T, 1), dw_rows, &j);
+    /* the profile's two: the images' 3x3, and the time context's 7 to 59 frames long */
+    PROF(F > 1 ? PK_P_DW : PK_P_CONV, on_rows(e, T, grain(e, T, 1), dw_rows, &j));
 }
 
 typedef struct {
@@ -210,7 +220,7 @@ static void cs_rows(const void *arg, size_t p0, size_t p1, int th) {
 /* x = x a + b, channel by channel, over P positions of C */
 static void chanscale(pk_embed *e, float *x, size_t P, uint32_t C, const float *a, const float *b) {
     cs_job j = { x, x, a, b, C, 0 };
-    on_rows(e, P, grain(e, P, 64), cs_rows, &j);
+    PROF(PK_P_SCALE, on_rows(e, P, grain(e, P, 64), cs_rows, &j));
 }
 
 typedef struct {
@@ -230,7 +240,7 @@ static void ln_rows(const void *arg, size_t p0, size_t p1, int th) {
 /* a layer norm of each of P positions' n channels, in place */
 static void layernorm(pk_embed *e, float *x, size_t P, uint32_t n, const float *w, const float *b, float eps) {
     ln_job j = { x, x, w, b, n, eps };
-    on_rows(e, P, grain(e, P, 16), ln_rows, &j);
+    PROF(PK_P_NORM, on_rows(e, P, grain(e, P, 16), ln_rows, &j));
 }
 
 typedef struct { float *x; const float *y; int relu; } add_job;
@@ -247,7 +257,7 @@ static void add_rows(const void *arg, size_t i0, size_t i1, int th) {
 /* x = x + y over n, then ReLU'd with relu: a residual's sum */
 static void add(pk_embed *e, float *x, const float *y, size_t n, int relu) {
     add_job j = { x, y, relu };
-    on_rows(e, n, grain(e, n, 4096), add_rows, &j);
+    PROF(PK_P_ADD, on_rows(e, n, grain(e, n, 4096), add_rows, &j));
 }
 
 /* ---------------------------------------------------------- the stages --- */
@@ -278,7 +288,7 @@ static void mix_rows(const void *arg, size_t t0, size_t t1, int th) {
 
 static void mix(pk_embed *e, float *out, const float *m, uint32_t k) {
     mix_job j = { e, out, m, k };
-    on_rows(e, e->T, grain(e, e->T, 4), mix_rows, &j);
+    PROF(PK_P_MIX, on_rows(e, e->T, grain(e, e->T, 4), mix_rows, &j));
 }
 
 typedef struct {
@@ -332,15 +342,11 @@ static void att_item(void *arg, int item, int th) {
         memcpy(e->o + (size_t)(i0 + i) * hC + h * dk, o + (size_t)i * dk16, dk * sizeof(float));
 }
 
-/* Self-attention over h's T frames, PK_EMB_HEADS heads (Transformers'
- * wav2vec2 attention, upstream's MultiHeadAttention): q = q_proj(h) times
- * dk^-1/2, softmax(q k^T) v, then out_proj, into e->g */
-static void attention(pk_embed *e, const pk_etcm *t, uint32_t T) {
-    const uint32_t hC = t->hC, dk = hC / PK_EMB_HEADS, T16 = up16(T), dk16 = up16(dk);
+/* q scaled, K's and V's panels, and the items: the attention's own part,
+ * between q's, k's and v's products and the out projection's */
+static void attend(pk_embed *e, uint32_t hC, uint32_t T) {
+    const uint32_t dk = hC / PK_EMB_HEADS, T16 = up16(T), dk16 = up16(dk);
     const size_t P = T;
-    linear(e, e->q, hC, &t->q, t->q.b, e->h, hC, P, 0);
-    linear(e, e->k, hC, &t->k, t->k.b, e->h, hC, P, 0);
-    linear(e, e->v, hC, &t->v, t->v.b, e->h, hC, P, 0);
     const float scale = (float)(1.0 / sqrt((double)dk));     /* head_dim ** -0.5 */
     for (size_t i = 0; i < P * hC; i++) e->q[i] = e->q[i] * scale;
     /* K as panels of 16 keys a head, ld dk; V as panels of 16 of a head's
@@ -360,6 +366,18 @@ static void attention(pk_embed *e, const pk_etcm *t, uint32_t T) {
         for (int i = 0; i < items; i++) att_item(&j, i, 0);
     else
         pk_pool_run(e->pool, att_item, &j, items);
+}
+
+/* Self-attention over h's T frames, PK_EMB_HEADS heads (Transformers'
+ * wav2vec2 attention, upstream's MultiHeadAttention): q = q_proj(h) times
+ * dk^-1/2, softmax(q k^T) v, then out_proj, into e->g */
+static void attention(pk_embed *e, const pk_etcm *t, uint32_t T) {
+    const uint32_t hC = t->hC;
+    const size_t P = T;
+    linear(e, e->q, hC, &t->q, t->q.b, e->h, hC, P, 0);
+    linear(e, e->k, hC, &t->k, t->k.b, e->h, hC, P, 0);
+    linear(e, e->v, hC, &t->v, t->v.b, e->h, hC, P, 0);
+    PROF(PK_P_ATT, attend(e, hC, T));
     linear(e, e->g, hC, &t->o, t->o.b, e->o, hC, P, 0);
 }
 
@@ -374,7 +392,7 @@ static void tcm(pk_embed *e, const pk_etcm *t, float *y, uint32_t T) {
     for (int c = 0; c < PK_EMB_CNX; c++) {
         const pk_ecnx *x = &t->cnx[c];
         dwconv(e, e->u, e->h, T, 1, hC, 1, x->dw, x->dw_b, x->k, 1);
-        pk_k_gelu(e->u, P * hC);
+        PROF(PK_P_ACT, pk_k_gelu(e->u, P * hC));
         linear(e, e->g, hC, &x->pw, x->pw.b, e->u, hC, P, 0);
         add(e, e->h, e->g, P * hC, 0);
     }
@@ -383,7 +401,7 @@ static void tcm(pk_embed *e, const pk_etcm *t, float *y, uint32_t T) {
     add(e, e->h, e->g, P * hC, 0);
     layernorm(e, e->h, P, hC, t->ln1w, t->ln1b, 1e-6f);
     linear(e, e->u, hC, &t->up, t->up.b, e->h, hC, P, 0);
-    pk_k_gelu_tanh(e->u, P * hC);
+    PROF(PK_P_ACT, pk_k_gelu_tanh(e->u, P * hC));
     linear(e, e->g, hC, &t->down, t->down.b, e->u, hC, P, 0);
     add(e, e->h, e->g, P * hC, 0);
     layernorm(e, e->h, P, hC, t->ln2w, t->ln2b, 1e-6f);
@@ -400,7 +418,7 @@ static void stage(pk_embed *e, uint32_t i) {
     float *y = e->outs[i + 1];
     mix(e, e->x1, S->mix, i);
     down_job dj = { e->a, e->x1, S };
-    on_rows(e, To, grain(e, To, 1), down_rows, &dj);
+    PROF(PK_P_PATCH, on_rows(e, To, grain(e, To, 1), down_rows, &dj));
     for (uint32_t j = 0; j < S->blocks; j++) block2d(e, &S->b[j], e->a, e->b, e->c, To, S->f, S->cexp);
     if (S->exp != 1)
         linear(e, y, S->c, &S->proj, S->proj.b, e->a, S->cexp, (size_t)To * S->f, 0);
@@ -444,14 +462,14 @@ static void features(pk_embed *e, const float *x, size_t n) {
     memset(y + n, 0, (hop - pad) * sizeof(float) + sizeof(float));
     /* frame t is the win samples from t hop of the padded signal: the
      * product reads them in place, a frame hop floats after the last */
-    linear(e, e->spec, 2 * bins, &w->dft, w->dft.b, e->sig, hop, frames, 0);
+    linear_on(e, e->spec, 2 * bins, &w->dft, w->dft.b, e->sig, hop, frames, 0);
     for (size_t t = 0; t < frames; t++)
         for (uint32_t b = 0; b < bins; b++) {
             const float re = e->spec[t * 2 * bins + b], im = e->spec[t * 2 * bins + bins + b];
             const float p = re * re + im * im;
             e->pw[t * bins + b] = p < eps ? eps : p > hi ? hi : p;
         }
-    linear(e, e->feat, M, &w->mel, w->mel.b, e->pw, bins, frames, 0);
+    linear_on(e, e->feat, M, &w->mel, w->mel.b, e->pw, bins, frames, 0);
     for (uint32_t b = 0; b < M; b++) {
         double s = 0;
         for (size_t t = 0; t < frames; t++) {
@@ -495,13 +513,9 @@ static void pool_rows(const void *arg, size_t c0, size_t c1, int th) {
     }
 }
 
-/* x [T][CF] to the embedding, scaled to length 1, in out */
-static void head(pk_embed *e, const float *x, float *out) {
-    const pk_embw *w = e->w;
-    const uint32_t T = e->T, CF = w->CF, E = w->embed_dim;
-    /* the clip's statistics, every frame's context: each channel's mean and
-     * deviation (torch.var's, unbiased, plus 1e-7) */
-    float *ctx = e->pooled;
+/* The clip's statistics, every frame's context: each channel's mean and
+ * deviation (torch.var's, unbiased, plus 1e-7) over x's T frames, into ctx */
+static void clip_stats(const float *x, uint32_t T, uint32_t CF, float *ctx) {
     for (uint32_t c = 0; c < CF; c++) {
         double sum = 0, v = 0;
         for (uint32_t t = 0; t < T; t++) sum += x[(size_t)t * CF + c];
@@ -510,14 +524,22 @@ static void head(pk_embed *e, const float *x, float *out) {
         ctx[c] = (float)mean;
         ctx[CF + c] = sqrtf((float)(v / (T - 1)) + 1e-7f);
     }
+}
+
+/* x [T][CF] to the embedding, scaled to length 1, in out */
+static void head(pk_embed *e, const float *x, float *out) {
+    const pk_embw *w = e->w;
+    const uint32_t T = e->T, CF = w->CF, E = w->embed_dim;
+    float *ctx = e->pooled;
+    PROF(PK_P_HEAD, clip_stats(x, T, CF, ctx));
     /* linear1 over [x; mean; std]: the statistics' columns once, as the bias
      * of the frames' */
     linear(e, e->cvec, w->l1s.rows16, &w->l1s, w->l1s.b, ctx, 2 * CF, 1, 0);
     linear(e, e->z, w->bottleneck, &w->l1x, e->cvec, x, CF, T, 0);
-    pk_k_tanh(e->z, (size_t)T * w->bottleneck);
+    PROF(PK_P_ACT, pk_k_tanh(e->z, (size_t)T * w->bottleneck));
     linear(e, e->ep, CF, &w->l2, w->l2.b, e->z, w->bottleneck, T, 0);
     pool_job j = { e, x };
-    on_rows(e, CF, grain(e, CF, 16), pool_rows, &j);
+    PROF(PK_P_HEAD, on_rows(e, CF, grain(e, CF, 16), pool_rows, &j));
     pk_k_chanscale(e->pooled, e->pooled, 1, 2 * CF, w->hbn_a, w->hbn_b, 0);
     linear(e, e->emb, w->head.rows16, &w->head, w->head.b, e->pooled, 2 * CF, 1, 0);
     double n2 = 0;
@@ -538,7 +560,15 @@ pk_embed *pk_embed_new(const pk_model *m, int threads) {
         return NULL;
     e->m = m;
     e->w = &m->ew;
-    e->pool = pk_pool_new(threads > 0 ? threads : pk_os_fast_cores());
+    /* A thread a fast core, eight at most: a 4 s clip (core/voices.c's) has
+     * no work for a ninth on any machine measured, and two of six lose with
+     * more - a 9950X's sixteen cross its two L3s (10.2 ms against 6.0 at
+     * eight), an N1X's ten under Windows take 17.1 to 18.3 ms against 13.9
+     * to 14.6. An i9-12900HK's fourteen are level with eight at 4 s and 4%
+     * ahead at 16 s (backend/neon/CLIMB.md, 2026-12-03, the embedder's
+     * default threads). */
+    int fast = pk_os_fast_cores();
+    e->pool = pk_pool_new(threads > 0 ? threads : fast < EMB_THREADS ? fast : EMB_THREADS);
     if (!e->pool) {
         free(e);
         return NULL;
@@ -656,7 +686,7 @@ int pk_embed_run(pk_embed *e, const float *x, size_t n, float *out) {
      * grows with n */
     const int rc = n > e->cap || !e->mem ? carve(e, n) : 0;
     if (rc == 0) {
-        features(e, x, n);
+        PROF(PK_P_MEL, features(e, x, n));
         dwconv(e, e->outs[0], e->feat, T, m->n_mels, w->C, 0, w->stem_w, w->stem_b, 3, 3);
         layernorm(e, e->outs[0], (size_t)T * m->n_mels, w->C, w->stem_lnw, w->stem_lnb, 1e-6f);
         for (uint32_t i = 0; i < w->n_stages; i++) stage(e, i);
