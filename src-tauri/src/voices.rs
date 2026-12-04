@@ -20,8 +20,9 @@
 //! their clips stay with their transcript, and are matched again whenever
 //! the people change (spread).
 //!
-//! A person has up to MAX_VOICES voices: the same person over an ad's
-//! music, or in another room, is often not heard as the voice saved first.
+//! A person has up to MAX_VOICES voices, each a profile of theirs to the
+//! rule: the same person over an ad's music, or in another room, is often
+//! not heard as the voice saved first.
 //! A voice is added only by what the user does, naming a speaker the rule
 //! did not recognize with a saved person's name, or giving one person
 //! another's name (the two are one), and never by a recognized name: a
@@ -43,8 +44,9 @@ use std::sync::Mutex;
 
 /// The clips a speaker is heard in: what the rule was measured with.
 pub const MAX_CLIPS: usize = 8;
-/// The voices a person keeps. At the limit a new one is not kept: the
-/// person's are the user's own choices, and none is dropped for another.
+/// The voices a person keeps: what pk_voice_name was measured with
+/// (libpktito's docs/VOICES.md, 2026-12-04). Past it the oldest of those
+/// added goes (add_voice).
 pub const MAX_VOICES: usize = 5;
 /// 16 kHz, the diarizer's and the embedder's rate.
 const RATE: usize = 16000;
@@ -91,9 +93,9 @@ pub struct Person {
 pub struct Sample {
     /// Its clip to play is people/<id>.wav.
     pub id: String,
-    /// The embedding a new speaker is matched against: the speaker's first
-    /// clip's (pk_voice_profile), as the test that set the cutoff saved
-    /// people.
+    /// The embedding a new speaker is matched against: one clip's, the
+    /// speaker's first that is their voice (sample_of), as the tests that
+    /// set the rule saved people.
     pub profile: Vec<f32>,
     /// The transcript and speaker it was saved from.
     pub from: String,
@@ -440,21 +442,33 @@ fn merge(out: &mut Vec<Renamed>, more: Vec<Renamed>) {
 }
 
 /// The person v is, by pk_voice_name, among those v was not said not to
-/// be. Each person is matched by the voice saved first: pk_voice_name's
-/// margin is over the next profile, whoever's, so two voices of one person
-/// would each take the other's vote away.
+/// be: every voice of a person's is a profile of theirs.
 fn recognize(store: &Store, v: &Voice) -> Option<usize> {
     let dim = v.clips.first()?.len();
-    let cands: Vec<(usize, &[f32])> = store
-        .people
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| !v.not.contains(&p.id))
-        .filter_map(|(i, p)| Some((i, p.voices.first()?.profile.as_slice())))
-        .filter(|(_, f)| f.len() == dim)
-        .collect();
-    let profiles: Vec<&[f32]> = cands.iter().map(|c| c.1).collect();
-    pktito::voice_name(&v.clips, &profiles, dim).map(|k| cands[k].0)
+    let (mut profiles, mut person) = (Vec::new(), Vec::new());
+    for (i, p) in store.people.iter().enumerate() {
+        if v.not.contains(&p.id) {
+            continue;
+        }
+        for s in p.voices.iter().filter(|s| s.profile.len() == dim) {
+            profiles.push(s.profile.as_slice());
+            person.push(i as i32);
+        }
+    }
+    pktito::voice_name(&v.clips, &profiles, &person, dim).map(|i| i as usize)
+}
+
+/// s made one of p's voices, their newest. Past MAX_VOICES the oldest of
+/// those added goes, with its clip: the voice the person was saved by
+/// stays, and the newest is what the user said last. libpktito's test
+/// could not tell this from keeping the first five (5,492 names against
+/// 5,490; the limit was met in 2 of 30 orders of its episodes).
+fn add_voice(data: &Path, p: &mut Person, s: Sample) {
+    p.voices.push(s);
+    while p.voices.len() > MAX_VOICES {
+        let old = p.voices.remove(1);
+        let _ = fs::remove_file(sample_wav(data, &old.id));
+    }
 }
 
 /// An id no person and no voice has.
@@ -472,8 +486,10 @@ fn fresh_id(store: &Store) -> String {
     }
 }
 
-/// v, speaker of transcript from, as a voice to save: their first clip's
-/// embedding, and their clip to play copied beside the people's.
+/// v, speaker of transcript from, as a voice to save: the embedding of
+/// the first clip that is their voice (pk_voice_first: a speaker's first
+/// stretch can open on someone else's line), and their clip to play
+/// copied beside the people's.
 fn sample_of(data: &Path, store: &Store, from: &str, v: &Voice) -> Sample {
     let id = fresh_id(store);
     if v.audio {
@@ -485,7 +501,7 @@ fn sample_of(data: &Path, store: &Store, from: &str, v: &Voice) -> Sample {
     }
     Sample {
         id,
-        profile: pktito::voice_profile(&v.clips[..1], v.clips[0].len()),
+        profile: v.clips[pktito::voice_first(&v.clips, v.clips[0].len())].clone(),
         from: from.to_string(),
         speaker: v.speaker,
         made: recent::now(),
@@ -493,8 +509,8 @@ fn sample_of(data: &Path, store: &Store, from: &str, v: &Voice) -> Sample {
 }
 
 /// v given name by hand: the person of that name's, and their voice added
-/// to that person's where the rule does not hear v as them already (up to
-/// MAX_VOICES); or a new person's, saved from v. Whoever they were before,
+/// to that person's where the rule does not hear v as them already
+/// (add_voice); or a new person's, saved from v. Whoever they were before,
 /// they are not.
 fn link_named(data: &Path, store: &mut Store, from: &str, v: &mut Voice, name: &str) {
     if let Some(w) = v.person.take() {
@@ -509,14 +525,13 @@ fn link_named(data: &Path, store: &mut Store, from: &str, v: &mut Voice, name: &
         v.not.retain(|w| w != &pid);
         let p = &store.people[i];
         if recognize(store, v) != Some(i)
-            && p.voices.len() < MAX_VOICES
             && !p
                 .voices
                 .iter()
                 .any(|s| s.from == from && s.speaker == v.speaker)
         {
             let s = sample_of(data, store, from, v);
-            store.people[i].voices.push(s);
+            add_voice(data, &mut store.people[i], s);
         }
         v.person = Some(pid);
     } else {
@@ -632,11 +647,7 @@ fn renamed_one(
         let _ = fs::remove_file(sample_wav(data, &s.id));
     } else if let Some(q) = store.people.iter_mut().find(|q| same(&q.name, b)) {
         v.person = Some(q.id.clone());
-        if q.voices.len() < MAX_VOICES {
-            q.voices.push(s);
-        } else {
-            let _ = fs::remove_file(sample_wav(data, &s.id));
-        }
+        add_voice(data, q, s);
     } else {
         let id = fresh_id(store);
         v.person = Some(id.clone());
@@ -657,7 +668,7 @@ fn renamed_one(
 
 /// Person pid given name: renamed, or, where it is another person's name,
 /// the two made one: the other kept, by their name as it was given first,
-/// with this one's voices after their own (up to MAX_VOICES). Every
+/// with this one's voices after their own (add_voice). Every
 /// speaker linked to pid is theirs, by that name. Under LOCK; the store is
 /// the caller's to save. The transcripts whose speakers that changed.
 fn rename_in(
@@ -682,11 +693,7 @@ fn rename_in(
                 .find(|q| same(&q.name, name))
                 .unwrap();
             for s in p.voices {
-                if q.voices.len() < MAX_VOICES {
-                    q.voices.push(s);
-                } else {
-                    let _ = fs::remove_file(sample_wav(data, &s.id));
-                }
+                add_voice(data, q, s);
             }
             (q.id.clone(), q.name.clone())
         }
@@ -1256,8 +1263,9 @@ mod tests {
     }
 
     /// A speaker the rule did not recognize, given a saved person's name:
-    /// one more voice of that person, up to MAX_VOICES; a recognized
-    /// speaker adds none.
+    /// one more voice of that person, by which they are recognized after;
+    /// past MAX_VOICES the oldest added goes. A recognized speaker adds
+    /// none.
     #[test]
     fn a_saved_name_adds_a_voice() {
         let data = tmp("several");
@@ -1277,29 +1285,32 @@ mod tests {
         }
         let s = load_store(&data);
         assert_eq!(s.people.len(), 1);
-        assert_eq!(s.people[0].voices.len(), MAX_VOICES);
+        let from: Vec<&str> = s.people[0].voices.iter().map(|v| v.from.as_str()).collect();
+        assert_eq!(from, ["1", "5", "6", "7", "8"], "the first, and the newest");
         let (on, l) = list(&data);
         assert!(on);
         assert_eq!((l[0].transcripts, l[0].voices.len()), (8, MAX_VOICES));
 
+        // heard as the voice added last: recognized, and no voice added
+        heard(&data, "9", vec![voice(1, 7)]);
+        let r = settled(&data, "9").unwrap();
+        assert_eq!((r.names, r.proposed), (vec!["Kara".to_string()], vec![1]));
+        assert_eq!(load_store(&data).people[0].voices.len(), MAX_VOICES);
+
         // one voice of several, named someone else: the voice goes with it
-        rename(&data, "3", &["Ed"]);
+        rename(&data, "5", &["Ed"]);
         let s = load_store(&data);
         assert_eq!(s.people.len(), 2);
         let ed = s.people.iter().find(|p| p.name == "Ed").unwrap();
-        assert_eq!((ed.voices.len(), ed.voices[0].from.as_str()), (1, "3"));
-        assert_eq!(
-            s.people
-                .iter()
-                .find(|p| p.name == "Kara")
-                .unwrap()
-                .voices
-                .len(),
-            MAX_VOICES - 1
-        );
-
-        // and a voice removed in Saved speakers; the last one stays
+        assert_eq!((ed.voices.len(), ed.voices[0].from.as_str()), (1, "5"));
         let kara = s.people.iter().find(|p| p.name == "Kara").unwrap();
+        assert_eq!(kara.voices.len(), MAX_VOICES - 1);
+        // and two people of two voices each are told apart
+        heard(&data, "10", vec![voice(1, 3), voice(2, 6)]);
+        let r = settled(&data, "10").unwrap();
+        assert_eq!(r.names, vec!["Ed".to_string(), "Kara".to_string()]);
+
+        // a voice removed in Saved speakers; the last one stays
         remove_voice(&data, &kara.id, &kara.voices[1].id).unwrap();
         remove_voice(&data, &ed.id, &ed.voices[0].id).unwrap();
         let s = load_store(&data);

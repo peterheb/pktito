@@ -1424,14 +1424,15 @@ extern "C" {
         max: usize,
         starts: *mut i64,
     ) -> usize;
-    fn pk_voice_profile(clips: *const f32, n: usize, dim: c_int, out: *mut f32);
+    fn pk_voice_first(clips: *const f32, n: usize, dim: c_int) -> usize;
     fn pk_voice_name(
         clips: *const f32,
         n: usize,
-        people: *const f32,
-        n_people: usize,
+        profiles: *const f32,
+        person: *const i32,
+        n_profiles: usize,
         dim: c_int,
-    ) -> c_int;
+    ) -> i32;
 }
 
 /// A speaker embedder (pk_embed_new) for an embedder's model: a clip of one
@@ -1491,34 +1492,44 @@ pub fn voice_clips(s: &[SpkSeg], speaker: i32, max: usize) -> Vec<i64> {
     out
 }
 
-/// A saved person's embedding from their clips' (pk_voice_profile), each
-/// dim long.
-pub fn voice_profile(clips: &[Vec<f32>], dim: usize) -> Vec<f32> {
+/// Which of a speaker's clips to save them by (pk_voice_first): the first
+/// that is their voice; each dim long.
+pub fn voice_first(clips: &[Vec<f32>], dim: usize) -> usize {
+    if clips.is_empty() || clips.iter().any(|c| c.len() != dim) {
+        return 0;
+    }
     let flat: Vec<f32> = clips.iter().flatten().copied().collect();
-    assert_eq!(flat.len(), clips.len() * dim);
-    let mut out = vec![0f32; dim];
-    unsafe { pk_voice_profile(flat.as_ptr(), clips.len(), dim as c_int, out.as_mut_ptr()) };
-    out
+    unsafe { pk_voice_first(flat.as_ptr(), clips.len(), dim as c_int) }
 }
 
-/// Which of people, if any, the speaker with these clips is
-/// (pk_voice_name); every embedding dim long, or None.
-pub fn voice_name(clips: &[Vec<f32>], people: &[&[f32]], dim: usize) -> Option<usize> {
-    if clips.iter().any(|c| c.len() != dim) || people.iter().any(|p| p.len() != dim) {
+/// Which person, if any, the speaker with these clips is (pk_voice_name):
+/// profiles are the saved people's, and person says whose each is, a
+/// number of the caller's, 0 or more. Every embedding dim long, or None.
+pub fn voice_name(
+    clips: &[Vec<f32>],
+    profiles: &[&[f32]],
+    person: &[i32],
+    dim: usize,
+) -> Option<i32> {
+    if clips.iter().any(|c| c.len() != dim)
+        || profiles.iter().any(|p| p.len() != dim)
+        || person.len() != profiles.len()
+    {
         return None;
     }
     let flat: Vec<f32> = clips.iter().flatten().copied().collect();
-    let ppl: Vec<f32> = people.iter().flat_map(|p| p.iter()).copied().collect();
+    let all: Vec<f32> = profiles.iter().flat_map(|p| p.iter()).copied().collect();
     let r = unsafe {
         pk_voice_name(
             flat.as_ptr(),
             clips.len(),
-            ppl.as_ptr(),
-            people.len(),
+            all.as_ptr(),
+            person.as_ptr(),
+            profiles.len(),
             dim as c_int,
         )
     };
-    usize::try_from(r).ok()
+    (r >= 0).then_some(r)
 }
 
 #[cfg(test)]
