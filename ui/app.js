@@ -1344,6 +1344,7 @@ async function openRecent(id) {
       lone: batch,
       proposed: t.proposed || [],
     });
+    joinRecognizedIn(f);
     files.push(f);
     sel = f.id;
     home = false;
@@ -4176,6 +4177,7 @@ listen("voices", (e) => {
   for (const f of files.filter((x) => x.recentId === r.recent)) {
     f.names = r.names;
     f.proposed = r.proposed;
+    joinRecognizedIn(f);
     if (current() === f) spkRefresh(f);
   }
   if (!$("voices").hidden) renderVoices();
@@ -4892,32 +4894,95 @@ function renameIn(m, f, s) {
 /* speaker s named v by hand; "" takes their name away */
 function rename(f, s, v) {
   const given = ((f.names && f.names[s - 1]) || "").trim();
-  if (v === nameOf(f, s) || (!v && !given)) return;
+  if (!v && !given) return;
   const other = v ? joinee(f, s, v) : 0;
-  if (!other) {
-    // the name is theirs by hand now, or no one's: not a recognized one
-    f.proposed = (f.proposed || []).filter((x) => x !== s);
-    return edit(f, () => setName(f, s, v), "");
-  }
+  // their name as it stands, and no one else's here: nothing to do. Two
+  // speakers of one name are joined by it (the card says so)
+  if (!other && v === nameOf(f, s)) return;
+  // the name is theirs by hand now, or no one's: not a recognized one
+  f.proposed = (f.proposed || []).filter((x) => x !== s);
+  if (!other) return edit(f, () => nameAll(f, s, v), "");
   edit(
     f,
     () => {
-      let first = -1,
-        last = -1;
-      f.segments.forEach((seg, k) => {
-        if (seg.speaker !== s) return;
-        seg.speaker = other;
-        if (first < 0) first = k;
-        last = k;
-      });
-      f.stretches = f.stretches.map((g) =>
-        g.speaker === s ? { ...g, speaker: other } : g,
-      );
-      // no row of the screen's to keep: the reader's first in sight stays
-      if (first >= 0) rejoin(f, first, last);
+      // the other's name is theirs too, by hand: the saved person of that
+      // name is told this voice is them (main.rs, set_speakers), where a
+      // join alone, which changes no name, told no one
+      setName(f, s, ((f.names && f.names[other - 1]) || "").trim());
+      joinInto(f, s, other);
     },
     t("speakers.joined", { name: nameOf(f, other) }),
   );
+}
+
+/* Speaker s's turns given to speaker other: the two are one. */
+function joinInto(f, s, other) {
+  let first = -1,
+    last = -1;
+  f.segments.forEach((seg, k) => {
+    if (seg.speaker !== s) return;
+    seg.speaker = other;
+    if (first < 0) first = k;
+    last = k;
+  });
+  f.stretches = f.stretches.map((g) =>
+    g.speaker === s ? { ...g, speaker: other } : g,
+  );
+  // no row of the screen's to keep: the reader's first in sight stays
+  if (first >= 0) rejoin(f, first, last);
+}
+
+/* Speaker s named v, and with them the speakers joined into them: those
+   with no turn left here who had s's name (rename, joinRecognized). Told
+   apart again, they would be a saved person's voice under a name the
+   transcript no longer has. */
+function nameAll(f, s, v) {
+  const old = ((f.names && f.names[s - 1]) || "").trim().toLowerCase(),
+    here = present(f);
+  setName(f, s, v);
+  if (!old) return;
+  f.names.forEach((x, k) => {
+    if (!here.includes(k + 1) && (x || "").trim().toLowerCase() === old)
+      f.names[k] = v;
+  });
+}
+
+/* Two speakers recognized as one person are one speaker: the model heard
+   a host and the same host reading an ad as two, and both came back with
+   the host's name, in two colors, with no way to join them, since a name
+   they both have already joins nothing (Peter's 9950X, 2026-12-04). A
+   recognized speaker joins the one here with their name: one named by
+   hand first, else the lowest number. Whether any did. */
+function joinRecognized(f) {
+  let any = false;
+  for (const s of present(f).sort((a, b) => a - b)) {
+    if (!isRecd(f, s)) continue;
+    const name = ((f.names && f.names[s - 1]) || "").trim().toLowerCase();
+    if (!name) continue;
+    const same = present(f).filter(
+        (x) => x !== s && (f.names[x - 1] || "").trim().toLowerCase() === name,
+      ),
+      to =
+        same.find((x) => !isRecd(f, x)) ||
+        same.filter((x) => x < s).sort((a, b) => a - b)[0];
+    if (!to) continue;
+    joinInto(f, s, to);
+    any = true;
+  }
+  return any;
+}
+
+/* joinRecognized, kept: the transcript's turns are saved as they stand */
+function joinRecognizedIn(f) {
+  if (!f.segments || !f.segments.length || !joinRecognized(f)) return;
+  if (f.recentId)
+    invoke("set_speakers", {
+      id: f.recentId,
+      segments: f.segments,
+      names: f.names,
+      stretches: f.stretches,
+      hidden: !!f.hidden,
+    }).catch(toastErr);
 }
 
 $("chips").onclick = (e) => {
