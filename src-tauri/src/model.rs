@@ -1600,6 +1600,37 @@ mod tests {
         let _ = fs::remove_dir_all(&data);
     }
 
+    /// The set's download over the network, as the Speakers switch starts
+    /// it after an update of the app that added the embedder: the diarizer
+    /// here, the embedder fetched from models.pktito.net and checked.
+    /// cargo test --lib the_set_downloads -- --ignored
+    #[test]
+    #[ignore = "downloads the embedder (5.7 MB)"]
+    fn the_set_downloads() {
+        let (Some(d), Some(e)) = (DIARIZER, EMBEDDER) else {
+            return;
+        };
+        let data = scratch("speaker-set-download");
+        let dir = data.join("models");
+        fs::create_dir_all(&dir).unwrap();
+        fs::File::create(dir.join(d.model.file))
+            .unwrap()
+            .set_len(d.model.bytes)
+            .unwrap();
+        let files = speakers_wanted(&dir);
+        assert_eq!(files.len(), 1);
+        let job = crate::download::Job::files(&files);
+        let at = job.run_files(&files, &|_| {}).expect("downloaded");
+        assert_eq!(at, dir.join(e.model.file));
+        let s = job.state();
+        assert_eq!(
+            (s.name.as_str(), s.step, s.total),
+            (d.name, "done", e.model.bytes)
+        );
+        assert!(speakers_here(&data));
+        let _ = fs::remove_dir_all(&data);
+    }
+
     #[test]
     fn a_retired_model_gives_way_to_its_successor_once_it_is_here() {
         let data = scratch("retire");
