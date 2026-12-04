@@ -1417,12 +1417,13 @@ extern "C" {
     fn pk_embed_new(m: *const RawModel, threads: c_int) -> *mut RawEmbed;
     fn pk_embed_free(e: *mut RawEmbed);
     fn pk_embed_run(e: *mut RawEmbed, x: *const f32, n: usize, out: *mut f32) -> c_int;
-    fn pk_voice_clips(
+    fn pk_voice_pieces(
         s: *const SpkSeg,
         n: usize,
         speaker: i32,
         max: usize,
-        starts: *mut i64,
+        out: *mut VoicePiece,
+        pieces: *mut usize,
     ) -> usize;
     fn pk_voice_first(clips: *const f32, n: usize, dim: c_int) -> usize;
     fn pk_voice_name(
@@ -1483,13 +1484,36 @@ impl Drop for Embed {
     }
 }
 
-/// The starts, in samples at 16 kHz, of speaker's clean 4 s clips in the
-/// stretches s, at most max (pk_voice_clips).
-pub fn voice_clips(s: &[SpkSeg], speaker: i32, max: usize) -> Vec<i64> {
-    let mut out = vec![0i64; max];
-    let k = unsafe { pk_voice_clips(s.as_ptr(), s.len(), speaker, max, out.as_mut_ptr()) };
-    out.truncate(k);
-    out
+/// A piece of a clip (pk_voice_piece): n samples from start, at 16 kHz,
+/// of clip `clip`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct VoicePiece {
+    start: i64,
+    n: i32,
+    clip: i32,
+}
+
+/// The most pieces a clip has (PK_VOICE_PIECES).
+const VOICE_PIECES: usize = 5;
+
+/// Speaker's clips in the stretches s, at most max, each as the pieces of
+/// the recording it is made of, (start, samples) at 16 kHz, which end to
+/// end are 4 s (pk_voice_pieces): the speaker's clean 4 s clips, one piece
+/// each, or for a speaker with fewer than three of those, windows through
+/// their longer clean pieces and their short ones pooled.
+pub fn voice_pieces(s: &[SpkSeg], speaker: i32, max: usize) -> Vec<Vec<(usize, usize)>> {
+    let mut out = vec![VoicePiece::default(); VOICE_PIECES * max];
+    let mut n = 0usize;
+    let clips =
+        unsafe { pk_voice_pieces(s.as_ptr(), s.len(), speaker, max, out.as_mut_ptr(), &mut n) };
+    let mut by = vec![Vec::new(); clips];
+    for p in &out[..n.min(out.len())] {
+        if let Some(c) = by.get_mut(p.clip as usize) {
+            c.push((p.start as usize, p.n as usize));
+        }
+    }
+    by
 }
 
 /// Which of a speaker's clips to save them by (pk_voice_first): the first

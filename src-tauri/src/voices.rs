@@ -2,8 +2,10 @@
 //! transcript is given their name in the next where they speak.
 //!
 //! Once speakers are found, each speaker is heard in a few clean clips
-//! (libpktito's pk_voice_clips: 4 s of their speech no one else talks
-//! over, at most eight), each clip made a speaker embedding (pk_embed_run),
+//! (libpktito's pk_voice_pieces: 4 s of their speech no one else talks
+//! over, at most eight; for a speaker with little speech, a soundbite or
+//! short answers, windows through what they said and their short pieces
+//! end to end), each clip made a speaker embedding (pk_embed_run),
 //! and the embeddings kept beside the transcript, with one short clip of
 //! the speaker's audio to play: naming needs neither the recording again.
 //!
@@ -50,7 +52,7 @@ pub const MAX_CLIPS: usize = 8;
 pub const MAX_VOICES: usize = 5;
 /// 16 kHz, the diarizer's and the embedder's rate.
 const RATE: usize = 16000;
-/// A clip the embedder hears, as pk_voice_clips picks them.
+/// A clip the embedder hears, as pk_voice_pieces picks them.
 const CLIP: usize = 4 * RATE;
 /// The clip kept to play: up to 6 s of the speaker, from their first clean
 /// clip on, within its stretch.
@@ -285,25 +287,34 @@ pub fn cut(x: &[f32], stretches: &[Stretch]) -> Cut {
     who.dedup();
     let mut speakers = Vec::new();
     for n in who {
-        let starts = pktito::voice_clips(&s, n as i32, MAX_CLIPS);
-        let clips: Vec<Vec<f32>> = starts
-            .iter()
-            .filter_map(|&a| x.get(a as usize..a as usize + CLIP).map(|c| c.to_vec()))
-            .collect();
-        // to play: from the first clip, on to the end of its stretch
-        let play = starts
-            .first()
-            .map(|&a| {
+        // a clip is its pieces end to end: one, or for a speaker of short
+        // answers several (pk_voice_pieces); one that runs past the
+        // recording is left out
+        let pieces = pktito::voice_pieces(&s, n as i32, MAX_CLIPS);
+        let whole = |c: &[(usize, usize)]| {
+            let mut out = Vec::with_capacity(CLIP);
+            for &(a, len) in c {
+                out.extend_from_slice(x.get(a..a + len)?);
+            }
+            Some(out)
+        };
+        let clips: Vec<Vec<f32>> = pieces.iter().filter_map(|c| whole(c)).collect();
+        // to play: from the first clip, on to the end of its stretch; a
+        // clip of several pieces as it is
+        let play = match pieces.first().map(|c| c.as_slice()) {
+            Some(&[(a, _)]) => {
                 let end = s
                     .iter()
-                    .filter(|g| g.speaker == n as i32 && g.start <= a && g.end > a)
-                    .map(|g| g.end)
+                    .filter(|g| g.speaker == n as i32 && g.start <= a as i64 && g.end > a as i64)
+                    .map(|g| g.end as usize)
                     .max()
-                    .unwrap_or(a + CLIP as i64);
-                let b = (end as usize).min(a as usize + PLAY).min(x.len());
-                x.get(a as usize..b).map(|c| c.to_vec()).unwrap_or_default()
-            })
-            .unwrap_or_default();
+                    .unwrap_or(a + CLIP);
+                let b = end.min(a + PLAY).min(x.len());
+                x.get(a..b).map(|c| c.to_vec()).unwrap_or_default()
+            }
+            Some(c) => whole(c).unwrap_or_default(),
+            None => Vec::new(),
+        };
         speakers.push((n, clips, play));
     }
     Cut { speakers }
@@ -1635,35 +1646,44 @@ mod tests {
         let _ = fs::remove_dir_all(&data);
     }
 
-    /// Clips are cut where pk_voice_clips says, and the one to play runs
-    /// on to its stretch's end, at most 6 s.
+    /// Clips are cut where pk_voice_pieces says, and the one to play runs
+    /// on to its stretch's end, at most 6 s. A speaker with two stretches
+    /// is heard in every 4 s window of them, and one of short answers in
+    /// the answers end to end.
     #[test]
     fn cut_follows_the_stretches() {
         let x: Vec<f32> = (0..30 * RATE).map(|i| i as f32).collect();
+        let st = |start: f64, end: f64, speaker: u32| Stretch {
+            start,
+            end,
+            speaker,
+        };
         let st = vec![
-            Stretch {
-                start: 0.0,
-                end: 10.0,
-                speaker: 1,
-            },
-            Stretch {
-                start: 10.0,
-                end: 12.0,
-                speaker: 2,
-            },
-            Stretch {
-                start: 12.0,
-                end: 17.0,
-                speaker: 1,
-            },
+            st(0.0, 10.0, 1),
+            st(10.0, 12.0, 2),
+            st(12.0, 17.0, 1),
+            st(18.0, 20.0, 3),
+            st(21.0, 23.0, 3),
+            st(24.0, 26.0, 3),
         ];
         let c = cut(&x, &st);
         let (n, clips, play) = &c.speakers[0];
         assert_eq!(*n, 1);
-        assert_eq!(clips.len(), 2);
-        assert_eq!(clips[0][0], (RATE / 4) as f32);
-        assert_eq!(clips[1][0], (12 * RATE + RATE / 4) as f32);
+        let at = |sec: f64| (sec * RATE as f64) as f32;
+        assert_eq!(
+            clips.iter().map(|c| c[0]).collect::<Vec<_>>(),
+            [at(0.25), at(4.25), at(12.25)]
+        );
+        assert!(clips.iter().all(|c| c.len() == CLIP));
         assert_eq!(play.len(), PLAY);
+        // speaker 3's three answers of 2 s: 1.5 s of each, 4 s of that
+        let (_, clips, play) = &c.speakers[2];
+        assert_eq!(clips.len(), 1);
+        assert_eq!(clips[0].len(), CLIP);
+        assert_eq!(clips[0][0], at(18.25));
+        assert_eq!(clips[0][RATE * 3 / 2], at(21.25));
+        assert_eq!(clips[0][RATE * 3], at(24.25));
+        assert_eq!(play, &clips[0]);
         // speaker 2's 2 s: no clean clip, nothing to play
         assert!(c.speakers[1].1.is_empty() && c.speakers[1].2.is_empty());
     }
