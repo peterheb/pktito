@@ -363,9 +363,10 @@ struct FindField: View {
 
 /// A phone's speaker found, on the line under the field (FindField,
 /// whoInside), in a sunk track as tall as the switch beside it: their mark
-/// and name, with a chevron, open the speakers to find another (People),
-/// where the search has taken the Speakers switch's place; the x lets them
-/// go and keeps the words (Finder.dropWho).
+/// and name, with a chevron, open that speaker's menu: Rename them…, and
+/// the speakers, to find another (SpeakersMenu, of), where the search has
+/// taken the Speakers switch's place; the x lets them go and keeps the
+/// words (Finder.dropWho).
 struct WhoBadge: View {
     let people: People
     let finder: Finder
@@ -373,7 +374,7 @@ struct WhoBadge: View {
     var body: some View {
         let name = people.nameOf(finder.who)
         HStack(spacing: 0) {
-            SpeakersMenu(people: people) {
+            SpeakersMenu(people: people, of: finder.who) {
                 HStack(spacing: 6) {
                     MarkedName(n: finder.who, name: name)
                     PkIcon.down.frame(width: 12, height: 12).foregroundStyle(Pk.inkMuted)

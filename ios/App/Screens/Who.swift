@@ -233,17 +233,30 @@ struct People {
     var onUndo: () -> Void = {}
 }
 
-/// The speakers' menu (People), opened by label.
+/// The speakers' menu (People), opened by label. Opened from the found
+/// speaker's own name (WhoBadge; of, their number) it is that speaker's:
+/// Rename them…, one tap, then the other speakers, to find one. What is the
+/// transcript's (Hide speakers, Rename with every speaker, Saved speakers…)
+/// stays the Speakers switch's menu, which the x beside the name brings
+/// back (Peter, 2026-12-05: the two menus may differ, and a name tapped
+/// should offer to rename that speaker).
 struct SpeakersMenu<Face: View>: View {
     let people: People
+    var of = 0
     @ViewBuilder let label: () -> Face
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Menu {
-            Button(L("speakers_hide")) { people.hide() }
+            if of != 0 {
+                Button(L("speakers_rename", people.nameOf(of))) { people.rename(of) }
+            } else {
+                Button(L("speakers_hide")) { people.hide() }
+            }
             Section {
-                ForEach(people.present, id: \.self) { n in
+                // the found speaker's own menu lists the others: they are
+                // its opener, and a menu's item shows no check beside a mark
+                ForEach(people.present.filter { $0 != of }, id: \.self) { n in
                     let recd = people.recognized(n)
                     Button {
                         if n != people.found { people.find(n) }
@@ -262,13 +275,15 @@ struct SpeakersMenu<Face: View>: View {
                             recd ? L("voices_recd_name", people.nameOf(n)) : people.nameOf(n)))
                 }
             }
-            Menu(L("speakers_rename_menu")) {
-                ForEach(people.present, id: \.self) { n in
-                    Button(people.nameOf(n)) { people.rename(n) }
+            if of == 0 {
+                Menu(L("speakers_rename_menu")) {
+                    ForEach(people.present, id: \.self) { n in
+                        Button(people.nameOf(n)) { people.rename(n) }
+                    }
                 }
-            }
-            if let saved = people.saved {
-                Button(L("voices_open")) { saved() }
+                if let saved = people.saved {
+                    Button(L("voices_open")) { saved() }
+                }
             }
             if let said = people.undo {
                 Section {
