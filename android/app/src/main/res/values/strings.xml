@@ -200,6 +200,8 @@
     <string name="manage_ask_speakers_title">Delete the speaker models?</string>
     <string name="manage_ask_speakers_text">This frees %1$s&#160;MB. Speakers already found stay, and you can download them again.</string>
     <string name="manage_ask_speakers_part_text">This frees %1$s&#160;MB. Downloading the speaker models again starts over.</string>
+    <!-- Manage models, under Speaker models where an update of the app needs more of them than are here; its button is manage_update_get -->
+    <string name="manage_speakers_more">Update required&#160;· %1$s&#160;MB</string>
     <string name="manage_speakers_busy">pktito is using the speaker models. Try again when it\'s done.</string>
     <!-- the NPU's edition offered for a model downloaded for the processor
          (manage.faster, manage.faster_text, manage.get), the device by its
@@ -324,11 +326,56 @@
     <string name="speakers_moved">Moved to %1$s</string>
     <string name="speakers_joined">Joined %1$s</string>
     <string name="speakers_undo">Undo</string>
+    <!-- a speaker's card, from Rename: Play, their name's field, and under it who they could be as a name is typed -->
+    <string name="speakers_card_title">Who is this?</string>
+    <!-- in the card, after another speaker of this transcript among the names offered -->
+    <string name="speakers_same_here">in this transcript</string>
+    <!-- in the card, where the field was emptied: %1$s is "Speaker 2" -->
+    <string name="speakers_unnames">Goes back to %1$s</string>
+    <!-- Speakers recognized in other recordings (voices.* in the desktop's words): a speaker named in one transcript has that name wherever pktito hears the same voice -->
+    <string name="voices_open">Saved speakers…</string>
+    <string name="voices_title">Saved speakers</string>
+    <string name="voices_intro">Voices pktito recognizes in new transcripts. Play a clip to check who it is.</string>
+    <string name="voices_none">No saved speakers yet. Name a speaker in a transcript, and pktito gives them that name wherever it hears the same voice.</string>
+    <string name="voices_search">Search</string>
+    <plurals name="voices_in">
+        <item quantity="one">In %d transcript</item>
+        <item quantity="other">In %d transcripts</item>
+    </plurals>
+    <!-- a clip's button, for a screen reader: %1$s is the person's name -->
+    <string name="voices_play">Play %1$s</string>
+    <string name="voices_pause">Pause %1$s</string>
+    <string name="voices_more">More for %1$s</string>
+    <string name="voices_rename">Rename</string>
+    <string name="voices_voices">Voices</string>
+    <string name="voices_forget">Forget</string>
+    <!-- under the name's field, where the name typed is another saved person's -->
+    <string name="voices_merges">Same person as %1$s. Their voices will be combined.</string>
+    <string name="voices_delete_title">Forget %1$s?</string>
+    <string name="voices_delete_text">pktito will forget their voice and stop recognizing them. The name stays in your transcripts.</string>
+    <string name="voices_delete_all">Forget all</string>
+    <string name="voices_delete_all_title">Forget all saved speakers?</string>
+    <string name="voices_delete_all_text">pktito will forget every saved voice and its clips. The names stay in your transcripts.</string>
+    <string name="voices_toggle">Recognize speakers in new transcripts</string>
+    <string name="voices_back">All saved speakers</string>
+    <string name="voices_of_about">pktito recognizes %1$s by these voices. If one is someone else, remove it.</string>
+    <!-- a voice of a person's: %1$s is the file it was saved from -->
+    <string name="voices_from">From %1$s</string>
+    <string name="voices_from_gone">From a transcript no longer in your list</string>
+    <string name="voices_remove">Remove</string>
+    <!-- under a speaker's name in the Speakers menu, where the name was recognized, not typed -->
+    <string name="voices_recd">Recognized</string>
+    <string name="voices_recd_name">%1$s, recognized from your other transcripts</string>
+    <!-- under the strip, the first time a transcript has a recognized name, beside the mark -->
+    <string name="voices_recd_line">Names with this mark were recognized from your other transcripts.</string>
+    <string name="voices_got_it">Got it</string>
     <string name="speakers_ask_title">Download the speaker models</string>
     <!-- %1$s is the models' size in MB, a whole number: 100 -->
     <!-- %2$d is how many speakers they tell apart: 8 -->
     <!-- no count of the models and no maker's name: the words hold whatever the set comes to hold -->
     <string name="speakers_ask_about">To tell the speakers apart, pktito needs its speaker models: open-source AI models that run on this device (%1$s&#160;MB). They handle up to %2$d speakers. Download them now?</string>
+    <!-- the same question after an update of the app whose speaker models are more than the ones here: %1$s is the megabytes still to download; no count of the models, the words hold whatever the set comes to hold -->
+    <string name="speakers_ask_more">Updated model files are required to use Speakers with this version (%1$s&#160;MB). Download them now?</string>
     <string name="speakers_download">Download</string>
     <string name="speakers_downloading">Downloading the speaker models, %1$d%%</string>
     <string name="speakers_ready">Speaker models ready</string>

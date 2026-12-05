@@ -13,13 +13,14 @@
 //! to free with pkapp_free_string. A panic is caught and comes back as an
 //! error; it never unwinds into Swift.
 
-use crate::{audio, decode, editions, format, model, pktito, recent, transcribe};
+use crate::{audio, decode, editions, format, model, pktito, recent, transcribe, voices};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 /// What pkapp_load's handle stands for: a model and its transcriber, one
 /// transcription at a time.
@@ -118,6 +119,28 @@ static STOP: AtomicBool = AtomicBool::new(false);
 /// pkapp_quiet's: the transcription running goes on without its speakers
 /// from its next chunk (transcribe::Speakers::off_when).
 static QUIET: AtomicBool = AtomicBool::new(false);
+
+/// The speakers' clips of the recording just transcribed, or whose speakers
+/// were just found, cut while its audio was here (voices::cut) and kept
+/// until pkapp_hear embeds them, after the transcript is on the screen: the
+/// transcript's id on the recent list once it is known (pkapp_keep; a
+/// find knows it), "" until then. One at a time, as transcriptions are.
+static CUT: Mutex<Option<(String, voices::Cut)>> = Mutex::new(None);
+
+/// x's speakers cut for pkapp_hear, where the build has the model that
+/// recognizes them and recognizing is on in data (the folder of the recent
+/// list; "" from a caller who would not have them heard): otherwise
+/// nothing is kept, as the desktop keeps nothing (main.rs, hear_voices).
+fn stash(data: &str, id: &str, x: &[f32], stretches: &[transcribe::Stretch]) {
+    let mut cut = CUT.lock().unwrap_or_else(|e| e.into_inner());
+    *cut = None;
+    if data.is_empty() || model::EMBEDDER.is_none() || stretches.iter().all(|g| g.speaker == 0) {
+        return;
+    }
+    if voices::load_store(Path::new(data)).is_on() {
+        *cut = Some((id.to_string(), voices::cut(x, stretches)));
+    }
+}
 
 fn arg(p: *const c_char) -> String {
     if p.is_null() {
@@ -413,19 +436,22 @@ pub extern "C" fn pkapp_use_ane(handle: u64, path: *const c_char) -> *mut c_char
 /// recording's own; update(ctx, fraction, the segments just done, in JSON)
 /// after each chunk. All on this thread. Stopped (pkapp_stop) while it is
 /// read, the reader stops at its next buffer and the transcript is what was
-/// done, not complete.
+/// done, not complete. With voices, the folder of the recent list, a
+/// complete transcript's speakers are cut for pkapp_hear (stash).
 #[unsafe(no_mangle)]
 pub extern "C" fn pkapp_transcribe(
     handle: u64,
     diar: u64,
     path: *const c_char,
     name: *const c_char,
+    voices: *const c_char,
     ctx: *mut c_void,
     audio_fn: extern "C" fn(*mut c_void, f64, f64, *const u8, usize),
     update_fn: extern "C" fn(*mut c_void, f64, *const c_char),
 ) -> *mut c_char {
     let path = PathBuf::from(arg(path));
     let name = arg(name);
+    let voices = arg(voices);
     answer(|| {
         let l = unsafe { &mut *(handle as usize as *mut Loaded) };
         let mut d = (diar != 0).then(|| unsafe { &mut *(diar as usize as *mut DiarLoaded) });
@@ -530,6 +556,10 @@ pub extern "C" fn pkapp_transcribe(
             diarizer,
             hidden: false,
         };
+        // its speakers' clips, while the audio is here: heard once the
+        // transcript is kept and shown (pkapp_keep, pkapp_hear)
+        let heard = complete && whole && !t.diarizer.is_empty();
+        stash(if heard { &voices } else { "" }, "", &x, &t.stretches);
         serde_json::to_value(&t).map_err(|e| e.to_string())
     })
 }
@@ -571,45 +601,74 @@ pub extern "C" fn pkapp_format(
     })
 }
 
-/// The diarizer the app offers (model::DIARIZER), for the speakers'
-/// switch, Manage models and URLSession: {"offer": {name, license, file,
-/// bytes, url, kept: what a download that stopped kept of it, have: whether
-/// it is in dir, the models folder}}, or {"offer": null} where this build
-/// offers none.
+/// The speaker models the app offers, a set (model::speaker_set: the
+/// diarizer, and where the build has one the model that recognizes a
+/// speaker across recordings), for the speakers' switch, Manage models and
+/// URLSession: {"offer": {name, license, file: the diarizer's, have:
+/// whether the whole set is in dir, the models folder, some: whether part
+/// of it is and the rest is to come (an update of the app added to the
+/// set), parts: the files still to download, each {file, bytes, url},
+/// bytes: theirs together, or the set's once it is all here, kept: what a
+/// download that stopped kept of them}}, or {"offer": null} where this
+/// build offers none.
 #[unsafe(no_mangle)]
 pub extern "C" fn pkapp_diarizer(dir: *const c_char) -> *mut c_char {
     let dir = PathBuf::from(arg(dir));
     answer(|| {
         let offer = model::DIARIZER.map(|d| {
-            let w = model::Wanted::diarizer(&dir, &d);
+            let wanted = model::speakers_wanted(&dir);
+            let file = |w: &model::Wanted| {
+                w.dst
+                    .file_name()
+                    .map(|f| f.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            };
+            let bytes: u64 = match wanted.is_empty() {
+                true => model::speaker_set().iter().map(|d| d.model.bytes).sum(),
+                false => wanted.iter().map(|w| w.bytes).sum(),
+            };
             json!({
                 "name": d.name,
                 "license": d.license,
                 "file": d.model.file,
-                "bytes": d.model.bytes,
-                "url": w.url,
-                "kept": w.partial(),
-                "have": w.here(),
+                "bytes": bytes,
+                "parts": wanted
+                    .iter()
+                    .map(|w| json!({ "file": file(w), "bytes": w.bytes, "url": w.url }))
+                    .collect::<Vec<_>>(),
+                "kept": wanted.iter().map(|w| w.partial()).sum::<u64>(),
+                "have": wanted.is_empty(),
+                "some": !wanted.is_empty() && wanted.len() < model::speaker_set().len(),
             })
         });
         Ok(json!({ "offer": offer }))
     })
 }
 
-/// The speaker model's file that URLSession brought, at got: checked against
-/// the catalog's SHA-256 and put in place in dir (model::land), as
-/// pkapp_land puts a model's. {"path"}, or {"error", "key", "detail"}.
+/// One of the speaker models' files, file, that URLSession brought, at got:
+/// checked against the catalog's SHA-256 and put in place in dir
+/// (model::land), as pkapp_land puts a model's. {"path"}, or {"error",
+/// "key", "detail"}.
 #[unsafe(no_mangle)]
-pub extern "C" fn pkapp_land_diarizer(dir: *const c_char, got: *const c_char) -> *mut c_char {
-    let (dir, got) = (PathBuf::from(arg(dir)), arg(got));
+pub extern "C" fn pkapp_land_diarizer(
+    dir: *const c_char,
+    file: *const c_char,
+    got: *const c_char,
+) -> *mut c_char {
+    let (dir, file, got) = (PathBuf::from(arg(dir)), arg(file), arg(got));
     answer(|| {
-        let d = model::DIARIZER.ok_or("this build offers no speaker model")?;
-        Ok(
-            match model::land(&model::Wanted::diarizer(&dir, &d), Path::new(&got)) {
-                Ok(path) => json!({ "path": path }),
-                Err(p) => json!({ "error": p.line(), "key": p.key, "detail": p.detail }),
-            },
-        )
+        let w = model::speakers_wanted(&dir)
+            .into_iter()
+            .find(|w| {
+                w.dst
+                    .file_name()
+                    .is_some_and(|f| f.to_string_lossy() == file)
+            })
+            .ok_or("this build offers no such speaker model")?;
+        Ok(match model::land(&w, Path::new(&got)) {
+            Ok(path) => json!({ "path": path }),
+            Err(p) => json!({ "error": p.line(), "key": p.key, "detail": p.detail }),
+        })
     })
 }
 
@@ -657,18 +716,25 @@ pub extern "C" fn pkapp_free_diarizer(handle: u64) {
 /// a whole percent at a time, on this thread: the bar's JSON is the
 /// stretches ended since the last ("closed") and those going ("open"), as
 /// transcribe::SoFar has them. A recording that can't be read answers as
-/// pkapp_transcribe's does.
+/// pkapp_transcribe's does. With data, the folder of the recent list, and
+/// id, the transcript's place on it: the names its speakers were given by
+/// hand before, if they were found before (voices::carry, as the window's
+/// find), the transcript kept there with its speakers, and their clips cut
+/// for pkapp_hear (stash).
 #[unsafe(no_mangle)]
 pub extern "C" fn pkapp_find_speakers(
     diar: u64,
     path: *const c_char,
     name: *const c_char,
     transcript: *const c_char,
+    data: *const c_char,
+    id: *const c_char,
     ctx: *mut c_void,
     done_fn: extern "C" fn(*mut c_void, f64, *const c_char),
 ) -> *mut c_char {
     let path = PathBuf::from(arg(path));
     let name = arg(name);
+    let (data, id) = (arg(data), arg(id));
     answer(|| {
         let d = unsafe { &mut *(diar as usize as *mut DiarLoaded) };
         let heard_by = d.model.name();
@@ -720,12 +786,37 @@ pub extern "C" fn pkapp_find_speakers(
                 return Ok(json!({ "error": line, "key": p.key, "detail": p.detail }));
             }
         }
-        let (segments, stretches) = found?;
+        let (mut segments, mut stretches) = found?;
+        let whole = x.ended();
+        let x = x.into_vec();
+        // the names its speakers had, if they were found before, and the
+        // transcript kept with them here, as the window's find keeps it
+        // (main.rs, speakers_of): kept by pkapp_keep_speakers, names that
+        // moved from one number to another would read as given by hand
+        let old = match data.is_empty() {
+            true => None,
+            false => recent::load(Path::new(&data), &id).ok(),
+        };
+        let names = old
+            .as_ref()
+            .map(|old| voices::carry(Path::new(&data), old, &id, &mut segments, &mut stretches))
+            .unwrap_or_default();
         // named though it found no one: the JSON's "speakers": []
         t.diarizer = heard_by;
         t.segments = segments;
         t.stretches = stretches;
-        t.names = Vec::new();
+        t.names = names;
+        // found because they were asked for: shown
+        t.hidden = false;
+        if let Some(mut k) = old {
+            k.segments = t.segments.clone();
+            k.names = t.names.clone();
+            k.stretches = t.stretches.clone();
+            k.diarizer = t.diarizer.clone();
+            k.hidden = false;
+            recent::replace(Path::new(&data), &k).map_err(|p| p.line())?;
+            stash(if whole { &data } else { "" }, &id, &x, &t.stretches);
+        }
         serde_json::to_value(&t).map_err(|e| e.to_string())
     })
 }
@@ -733,7 +824,11 @@ pub extern "C" fn pkapp_find_speakers(
 /// A kept transcript's speakers as transcript (a Transcript's JSON) has
 /// them now, found or changed on the screen: its segments, names, stretches
 /// and diarizer in place of the ones it was kept with, as android.rs's
-/// keepSpeakers keeps them. {} or {"error"}.
+/// keepSpeakers keeps them. A speaker named by hand is saved as that
+/// person, or told to be them, and the people recognized wherever else they
+/// speak (voices::renamed_by_hand, as the window's set_speakers):
+/// {"changed": the transcripts whose names that changed, each {recent,
+/// names, proposed}}, or {"error"}.
 #[unsafe(no_mangle)]
 pub extern "C" fn pkapp_keep_speakers(
     data: *const c_char,
@@ -744,13 +839,18 @@ pub extern "C" fn pkapp_keep_speakers(
     answer(|| {
         let t = parse(transcript)?;
         let mut k = recent::load(&data, &id).map_err(|p| p.line())?;
+        let (old, new) = (std::mem::take(&mut k.names), t.names.clone());
         k.segments = t.segments;
         k.names = t.names;
         k.stretches = t.stretches;
         k.diarizer = t.diarizer;
         k.hidden = t.hidden;
         recent::replace(&data, &k).map_err(|p| p.line())?;
-        Ok(json!({}))
+        let changed = match old != new && model::EMBEDDER.is_some() {
+            true => voices::renamed_by_hand(&data, &id, &old, &new)?,
+            false => Vec::new(),
+        };
+        Ok(json!({ "changed": changed }))
     })
 }
 
@@ -769,8 +869,11 @@ pub extern "C" fn pkapp_recent(data: *const c_char) -> *mut c_char {
 
 /// A finished transcript at the top of the recent list, in place of an
 /// earlier one of the same file: item is recent.rs's Item, as JSON,
-/// transcript what pkapp_transcribe gave, peaks its loudness. The list
-/// after.
+/// transcript what pkapp_transcribe gave, peaks its loudness. The names
+/// the file's speakers were given by hand in the transcript this one takes
+/// the place of are this one's (voices::carry, as the window's job). The
+/// list after, {"items"}, and where names were carried, the transcript's
+/// speakers with them: {"carried": {segments, names, stretches}}.
 ///
 /// # Safety
 ///
@@ -792,19 +895,41 @@ pub unsafe extern "C" fn pkapp_keep(
     answer(|| {
         let item: recent::Item = serde_json::from_str(&item).map_err(|e| e.to_string())?;
         let t = parse(transcript)?;
+        let (mut segments, mut stretches) = (t.segments, t.stretches);
+        let names = match stretches.is_empty() || model::EMBEDDER.is_none() {
+            true => t.names,
+            false => recent::list(&data)
+                .into_iter()
+                .find(|i| i.path == item.path && i.id != item.id)
+                .and_then(|i| recent::load(&data, &i.id).ok())
+                .map(|old| voices::carry(&data, &old, &item.id, &mut segments, &mut stretches))
+                .unwrap_or_default(),
+        };
+        let carried = (!names.is_empty())
+            .then(|| json!({ "segments": segments, "names": names, "stretches": stretches }));
+        // the clips cut from it are this transcript's (pkapp_hear)
+        if let Some((of, _)) = CUT.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            if of.is_empty() {
+                *of = item.id.clone();
+            }
+        }
         recent::add(
             &data,
             &recent::Transcript {
                 item,
                 peaks,
-                segments: t.segments,
-                names: t.names,
-                stretches: t.stretches,
+                segments,
+                names,
+                stretches,
                 diarizer: t.diarizer,
                 hidden: t.hidden,
             },
         )?;
-        Ok(listed(&data))
+        let mut out = listed(&data);
+        if let Some(c) = carried {
+            out["carried"] = c;
+        }
+        Ok(out)
     })
 }
 
@@ -826,6 +951,7 @@ pub extern "C" fn pkapp_forget(data: *const c_char, id: *const c_char) -> *mut c
     let (data, id) = (PathBuf::from(arg(data)), arg(id));
     answer(|| {
         recent::remove(&data, &id)?;
+        voices::prune(&data);
         Ok(listed(&data))
     })
 }
@@ -834,7 +960,10 @@ pub extern "C" fn pkapp_forget(data: *const c_char, id: *const c_char) -> *mut c
 #[unsafe(no_mangle)]
 pub extern "C" fn pkapp_clear_recent(data: *const c_char) {
     let data = PathBuf::from(arg(data));
-    let _ = catch_unwind(AssertUnwindSafe(|| recent::clear(&data)));
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        recent::clear(&data);
+        voices::prune(&data);
+    }));
 }
 
 /// A transcript's file found again, at path, with its size and its last
@@ -862,4 +991,164 @@ pub extern "C" fn pkapp_relink(
 pub extern "C" fn pkapp_trouble(why: *const c_char) -> *mut c_char {
     let why = arg(why);
     answer(|| Ok(json!({ "key": model::trouble(&why) })))
+}
+
+/// The speakers of transcript id heard, after it is kept and shown: the
+/// clips pkapp_transcribe or pkapp_find_speakers cut from its recording
+/// embedded with the model in dir, the models folder, and kept, and each
+/// speaker recognized (voices::hear). {"names", "proposed"} where that
+/// named someone, the transcript's names then and the speakers whose names
+/// were recognized; {} where it named no one, no clips wait for id, or
+/// the model is not here. Seconds, off the main thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn pkapp_hear(
+    data: *const c_char,
+    dir: *const c_char,
+    id: *const c_char,
+) -> *mut c_char {
+    let (data, dir, id) = (PathBuf::from(arg(data)), PathBuf::from(arg(dir)), arg(id));
+    answer(|| {
+        let cut = {
+            let mut c = CUT.lock().unwrap_or_else(|e| e.into_inner());
+            match c.as_ref().is_some_and(|(of, _)| *of == id) {
+                true => c.take().map(|(_, cut)| cut),
+                false => None,
+            }
+        };
+        let (Some(cut), Some(e)) = (cut, model::EMBEDDER) else {
+            return Ok(json!({}));
+        };
+        let path = dir.join(e.model.file);
+        if !path.is_file() {
+            return Ok(json!({}));
+        }
+        let model = pktito::Model::load(&path)?;
+        // two threads: a transcript's clips are a few dozen of 4 s
+        let mut embed = pktito::Embed::new(&model, 2)?;
+        let r = voices::hear(&data, &id, cut, &mut embed)?;
+        voices::prune(&data);
+        Ok(match r {
+            Some(r) => json!({ "names": r.names, "proposed": r.proposed }),
+            None => json!({}),
+        })
+    })
+}
+
+/// Saved speakers (voices.rs): {"offered": whether this build recognizes
+/// speakers across recordings at all, "on": whether it is turned on,
+/// "people": each {id, name, transcripts, voices: [{id, audio, file}]}, by
+/// name}.
+#[unsafe(no_mangle)]
+pub extern "C" fn pkapp_voices(data: *const c_char) -> *mut c_char {
+    let data = PathBuf::from(arg(data));
+    answer(|| {
+        let (on, people) = voices::list(&data);
+        Ok(json!({ "offered": model::EMBEDDER.is_some(), "on": on, "people": people }))
+    })
+}
+
+/// What a change to the saved speakers changed of the transcripts' names,
+/// for the one on the screen: {"changed": [{recent, names, proposed}]}.
+fn changed(r: Result<Vec<voices::Renamed>, String>) -> Result<serde_json::Value, String> {
+    Ok(json!({ "changed": r? }))
+}
+
+/// Recognizing speakers turned on or off (voices::set_on).
+#[unsafe(no_mangle)]
+pub extern "C" fn pkapp_voices_on(data: *const c_char, on: bool) -> *mut c_char {
+    let data = PathBuf::from(arg(data));
+    answer(|| changed(voices::set_on(&data, on)))
+}
+
+/// A saved person renamed; to another person's name, the two made one
+/// (voices::rename_person).
+#[unsafe(no_mangle)]
+pub extern "C" fn pkapp_voice_rename(
+    data: *const c_char,
+    person: *const c_char,
+    name: *const c_char,
+) -> *mut c_char {
+    let (data, person, name) = (PathBuf::from(arg(data)), arg(person), arg(name));
+    answer(|| changed(voices::rename_person(&data, &person, &name)))
+}
+
+/// A saved person forgotten (voices::delete_person).
+#[unsafe(no_mangle)]
+pub extern "C" fn pkapp_voice_forget(data: *const c_char, person: *const c_char) -> *mut c_char {
+    let (data, person) = (PathBuf::from(arg(data)), arg(person));
+    answer(|| changed(voices::delete_person(&data, &person)))
+}
+
+/// Every saved voice let go, the people and each transcript's clips
+/// (voices::delete_all). {}.
+#[unsafe(no_mangle)]
+pub extern "C" fn pkapp_voices_delete_all(data: *const c_char) -> *mut c_char {
+    let data = PathBuf::from(arg(data));
+    answer(|| {
+        voices::delete_all(&data)?;
+        Ok(json!({}))
+    })
+}
+
+/// One voice of a person's several let go (voices::remove_voice). {}.
+#[unsafe(no_mangle)]
+pub extern "C" fn pkapp_voice_remove(
+    data: *const c_char,
+    person: *const c_char,
+    voice: *const c_char,
+) -> *mut c_char {
+    let (data, person, voice) = (PathBuf::from(arg(data)), arg(person), arg(voice));
+    answer(|| {
+        voices::remove_voice(&data, &person, &voice)?;
+        Ok(json!({}))
+    })
+}
+
+/// An id of this app's making: digits, and so a file name's part.
+fn digits(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// A saved voice's clip, a WAV to play: {"path"}, or {"error"} where it is
+/// not there.
+#[unsafe(no_mangle)]
+pub extern "C" fn pkapp_voice_wav(data: *const c_char, voice: *const c_char) -> *mut c_char {
+    let (data, voice) = (PathBuf::from(arg(data)), arg(voice));
+    answer(|| {
+        let p = voices::sample_wav(&data, &voice);
+        match digits(&voice) && p.is_file() {
+            true => Ok(json!({ "path": p })),
+            false => Err("no clip of this voice".into()),
+        }
+    })
+}
+
+/// Transcript id's speakers as they were heard: {"speakers": those with a
+/// clip to play, "proposed": those whose names were recognized}.
+#[unsafe(no_mangle)]
+pub extern "C" fn pkapp_heard(data: *const c_char, id: *const c_char) -> *mut c_char {
+    let (data, id) = (PathBuf::from(arg(data)), arg(id));
+    answer(|| {
+        if !digits(&id) {
+            return Ok(json!({ "speakers": [], "proposed": [] }));
+        }
+        Ok(json!({
+            "speakers": voices::heard_speakers(&data, &id),
+            "proposed": voices::proposed(&data, &id),
+        }))
+    })
+}
+
+/// Speaker n of transcript id as they were heard in it, a WAV to play:
+/// {"path"}, or {"error"}.
+#[unsafe(no_mangle)]
+pub extern "C" fn pkapp_heard_wav(data: *const c_char, id: *const c_char, n: u32) -> *mut c_char {
+    let (data, id) = (PathBuf::from(arg(data)), arg(id));
+    answer(|| {
+        let p = voices::heard_wav(&data, &id, n);
+        match digits(&id) && p.is_file() {
+            true => Ok(json!({ "path": p })),
+            false => Err("no clip of this speaker".into()),
+        }
+    })
 }

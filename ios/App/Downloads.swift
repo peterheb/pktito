@@ -323,7 +323,7 @@ final class Downloads {
     /// The bytes a stopped download of the speaker model kept.
     func kept(_ o: Speakers.Offer) -> Int64 {
         if state?.name == o.name, let s = state { return s.got }
-        return Downloader.shared.kept(o.part)
+        return o.wanted.reduce(Int64(0)) { $0 + Downloader.shared.kept($1) }
     }
 
     /// The speaker model downloaded (Speakers.offer), or its download gone
@@ -413,7 +413,7 @@ final class Downloads {
             UserDefaults.standard.removeObject(forKey: "downloadPaused")
         }
         if let o = Speakers.shared.offer, o.name == name {
-            Downloader.shared.forget(o.file)
+            for p in o.parts { Downloader.shared.forget(p.file) }
         } else if let o = Models.shared.offer(name) {
             for p in o.entry.files { Downloader.shared.forget(p.file) }
         }
@@ -427,7 +427,7 @@ final class Downloads {
         Models.shared.refresh()
         // the speaker model, the switch's and not the catalog's (Speakers)
         let spk = Speakers.shared.offer.flatMap { $0.name == name && !$0.have ? $0 : nil }
-        let parts = spk.map { [$0.part] } ?? Models.shared.offer(name)?.entry.offer?.parts ?? []
+        let parts = spk.map { $0.wanted } ?? Models.shared.offer(name)?.entry.offer?.parts ?? []
         var landed: Set<String> = []
         got = [:]
         for p in parts {
@@ -448,7 +448,7 @@ final class Downloads {
                     state?.step = .checking
                     _ = try await Task.detached(priority: .userInitiated) {
                         spk != nil
-                            ? try Core.landDiarizer(got: held)
+                            ? try Core.landDiarizer(file: p.file, got: held)
                             : try Core.land(name, file: p.file, got: held)
                     }.value
                     landed.insert(p.file)

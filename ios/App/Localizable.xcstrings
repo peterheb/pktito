@@ -1315,6 +1315,18 @@
         }
       }
     },
+    "manage_speakers_more": {
+      "extractionState": "manual",
+      "comment": "Manage models, under Speaker models where an update of the app needs more of them than are here; its button is manage_update_get",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update required · %1$@ MB"
+          }
+        }
+      }
+    },
     "manage_title": {
       "extractionState": "manual",
       "comment": "Manage models (manage.*), which the desktop's Store edition has where the others show the folder; the Android-only ones say so",
@@ -2468,6 +2480,18 @@
         }
       }
     },
+    "speakers_ask_more": {
+      "extractionState": "manual",
+      "comment": "the same question after an update of the app whose speaker models are more than the ones here: %1$s is the megabytes still to download; no count of the models, the words hold whatever the set comes to hold",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updated model files are required to use Speakers with this version (%1$@ MB). Download them now?"
+          }
+        }
+      }
+    },
     "speakers_ask_title": {
       "extractionState": "manual",
       "localizations": {
@@ -2486,6 +2510,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "Who talks when"
+          }
+        }
+      }
+    },
+    "speakers_card_title": {
+      "extractionState": "manual",
+      "comment": "a speaker's card, from Rename: Play, their name's field, and under it who they could be as a name is typed",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Who is this?"
           }
         }
       }
@@ -2748,6 +2784,18 @@
         }
       }
     },
+    "speakers_same_here": {
+      "extractionState": "manual",
+      "comment": "in the card, after another speaker of this transcript among the names offered",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "in this transcript"
+          }
+        }
+      }
+    },
     "speakers_show": {
       "extractionState": "manual",
       "localizations": {
@@ -2822,6 +2870,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "Undo"
+          }
+        }
+      }
+    },
+    "speakers_unnames": {
+      "extractionState": "manual",
+      "comment": "in the card, where the field was emptied: %1$s is \"Speaker 2\"",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Goes back to %1$@"
           }
         }
       }
@@ -3090,6 +3150,332 @@
           "stringUnit": {
             "state": "translated",
             "value": "Video · %1$@"
+          }
+        }
+      }
+    },
+    "voices_back": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All saved speakers"
+          }
+        }
+      }
+    },
+    "voices_delete_all": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forget all"
+          }
+        }
+      }
+    },
+    "voices_delete_all_text": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "pktito will forget every saved voice and its clips. The names stay in your transcripts."
+          }
+        }
+      }
+    },
+    "voices_delete_all_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forget all saved speakers?"
+          }
+        }
+      }
+    },
+    "voices_delete_text": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "pktito will forget their voice and stop recognizing them. The name stays in your transcripts."
+          }
+        }
+      }
+    },
+    "voices_delete_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forget %1$@?"
+          }
+        }
+      }
+    },
+    "voices_forget": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forget"
+          }
+        }
+      }
+    },
+    "voices_from": {
+      "extractionState": "manual",
+      "comment": "a voice of a person's: %1$s is the file it was saved from",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "From %1$@"
+          }
+        }
+      }
+    },
+    "voices_from_gone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "From a transcript no longer in your list"
+          }
+        }
+      }
+    },
+    "voices_got_it": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Got it"
+          }
+        }
+      }
+    },
+    "voices_in": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "In %lld transcript"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "In %lld transcripts"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "voices_intro": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Voices pktito recognizes in new transcripts. Play a clip to check who it is."
+          }
+        }
+      }
+    },
+    "voices_merges": {
+      "extractionState": "manual",
+      "comment": "under the name's field, where the name typed is another saved person's",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Same person as %1$@. Their voices will be combined."
+          }
+        }
+      }
+    },
+    "voices_more": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More for %1$@"
+          }
+        }
+      }
+    },
+    "voices_none": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No saved speakers yet. Name a speaker in a transcript, and pktito gives them that name wherever it hears the same voice."
+          }
+        }
+      }
+    },
+    "voices_of_about": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "pktito recognizes %1$@ by these voices. If one is someone else, remove it."
+          }
+        }
+      }
+    },
+    "voices_open": {
+      "extractionState": "manual",
+      "comment": "Speakers recognized in other recordings (voices.* in the desktop's words): a speaker named in one transcript has that name wherever pktito hears the same voice",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved speakers…"
+          }
+        }
+      }
+    },
+    "voices_pause": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pause %1$@"
+          }
+        }
+      }
+    },
+    "voices_play": {
+      "extractionState": "manual",
+      "comment": "a clip's button, for a screen reader: %1$s is the person's name",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Play %1$@"
+          }
+        }
+      }
+    },
+    "voices_recd": {
+      "extractionState": "manual",
+      "comment": "under a speaker's name in the Speakers menu, where the name was recognized, not typed",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recognized"
+          }
+        }
+      }
+    },
+    "voices_recd_line": {
+      "extractionState": "manual",
+      "comment": "under the strip, the first time a transcript has a recognized name, beside the mark",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Names with this mark were recognized from your other transcripts."
+          }
+        }
+      }
+    },
+    "voices_recd_name": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@, recognized from your other transcripts"
+          }
+        }
+      }
+    },
+    "voices_remove": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove"
+          }
+        }
+      }
+    },
+    "voices_rename": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename"
+          }
+        }
+      }
+    },
+    "voices_search": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search"
+          }
+        }
+      }
+    },
+    "voices_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved speakers"
+          }
+        }
+      }
+    },
+    "voices_toggle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recognize speakers in new transcripts"
+          }
+        }
+      }
+    },
+    "voices_voices": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Voices"
           }
         }
       }

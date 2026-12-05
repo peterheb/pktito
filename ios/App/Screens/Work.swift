@@ -80,6 +80,11 @@ struct Work: View {
         let spk = Speakers.shared
         let present = Speakers.present(rows)
         let spoken = !t.hidden && !present.isEmpty
+        // the speakers whose names were recognized from other recordings
+        // (Voices), marked until they are named by hand
+        let known = Voices.shared
+        let recd = review && spoken && known.offered ? known.proposed : []
+        let saved: (() -> Void)? = known.offered ? { known.showing = true } : nil
         // with one voice too, which the bar shows where it was heard (Peter,
         // 2026-11-18; app.js, turnsShown)
         let turns = spoken
@@ -159,6 +164,7 @@ struct Work: View {
                         people: spoken && !roomy && spk.offer != nil
                             ? People(
                                 present: present, nameOf: { Speakers.nameOf(t.names, $0) },
+                                recognized: { recd.contains($0) }, saved: saved,
                                 found: who, find: { s.finder.findWho($0) },
                                 rename: { s.renaming = $0 },
                                 hide: { s.toggleSpeakers() },
@@ -174,11 +180,20 @@ struct Work: View {
                 if review && !rows.isEmpty && spk.offer != nil && spoken && !room && roomy {
                     Chips(
                         present: present, nameOf: { Speakers.nameOf(t.names, $0) }, found: who,
-                        onFind: { s.finder.findWho($0) }
+                        onFind: { s.finder.findWho($0) }, recognized: { recd.contains($0) },
+                        saved: saved
                     )
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, edge)
                     .padding(.top, 8)
+                }
+                // the first time a transcript has a recognized name: what its
+                // mark means, once
+                if !rows.isEmpty && !room && !known.seen && present.contains(where: recd.contains) {
+                    RecognizedLine()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, edge)
+                        .padding(.top, 8)
                 }
                 if let msg = message(rows), !room {
                     HStack(spacing: 6) {
@@ -209,7 +224,7 @@ struct Work: View {
                 stats: stats(review), edge: edge, jump: jumped, scrub: scrubbed,
                 speakers: Rows.Voices(
                     turns: turns, editable: review && spoken, present: present, names: t.names,
-                    joined: spk.joined,
+                    recognized: recd, joined: spk.joined,
                     gutter: turns || spk.finding || (t.running && t.diarizing),
                     heard: spk.finding && !turns
                         ? Rows.Heard(stretches: spk.growing, upto: spk.heard * t.duration) : nil)
@@ -686,9 +701,22 @@ private struct Rows: View {
         let editable: Bool
         let present: [Int]
         let names: [String]
+        /// the speakers whose names were recognized, marked at their first turn
+        let recognized: [Int]
         let joined: Speakers.Joined?
         let gutter: Bool
         let heard: Heard?
+    }
+
+    /// The rows that open a recognized speaker's first turn: where the
+    /// name's mark stands.
+    static func firstTurns(_ rows: [Segment], _ recognized: [Int]) -> Set<Int> {
+        var left = Set(recognized)
+        var out: Set<Int> = []
+        for (i, r) in rows.enumerated() where !left.isEmpty {
+            if let n = r.speaker, left.remove(n) != nil { out.insert(i) }
+        }
+        return out
     }
 
     /// The speakers found so far (Speakers.growing), up to a time: a
@@ -772,6 +800,7 @@ private struct Rows: View {
         let wide = width >= 496 + 46 + column
         let v = speakers
         let shown = view ?? Array(rows.indices)
+        let marked = Rows.firstTurns(rows, v.recognized)
         // with Only matches, which rows show, for where their runs start and end
         let shows: [Bool]? = view.map { list in
             var b = [Bool](repeating: false, count: rows.count)
@@ -830,6 +859,7 @@ private struct Rows: View {
                                 ?? (opens
                                     ? said.flatMap { $0 > 0 ? Speakers.nameOf(v.names, $0) : nil }
                                     : nil),
+                            recognized: starts && marked.contains(i),
                             turn: turn, line: line, gutter: v.gutter,
                             who: v.editable ? Who(present: v.present, names: v.names) : nil,
                             lit: v.joined?.seg == s ? v.joined : nil, first: i == shown.first,
@@ -1148,6 +1178,8 @@ private struct SegRow: View, Equatable {
     /// the turn this row starts, if any, and its speaker's name, which opens
     /// the text (Sentence)
     let name: String?
+    /// the name was recognized, and this is its speaker's first turn: marked
+    var recognized = false
     let turn: Speakers.Turn?
     /// its turn's line, with the turns shown
     let line: TurnLine?
@@ -1175,7 +1207,7 @@ private struct SegRow: View, Equatable {
             && a.marks == b.marks && a.at == b.at && a.column == b.column
             && a.review == b.review && a.base == b.base && a.name == b.name && a.turn == b.turn
             && a.line == b.line && a.who == b.who && a.lit == b.lit && a.first == b.first
-            && a.apart == b.apart && a.gutter == b.gutter
+            && a.apart == b.apart && a.gutter == b.gutter && a.recognized == b.recognized
     }
 
     var body: some View {
@@ -1189,7 +1221,8 @@ private struct SegRow: View, Equatable {
             }
         }
         let sentence = Sentence(
-            s: s, word: word, marks: marks, at: at, name: name, menu: menu, lit: lit)
+            s: s, word: word, marks: marks, at: at, name: name, recognized: recognized,
+            menu: menu, lit: lit)
         Group {
             if let column {
                 HStack(alignment: .firstTextBaseline, spacing: 46) {
@@ -1283,6 +1316,10 @@ private struct Sentence: View {
     let marks: [Marked]
     let at: Int
     var name: String? = nil
+    /// the name was recognized: its mark after it, at the speaker's first
+    /// turn alone (at every turn it was 183 marks in one transcript, Peter,
+    /// 2026-12-04)
+    var recognized = false
     var menu: WhoMenu? = nil
     var lit: Speakers.Joined? = nil
     @State private var glow = 0.0
@@ -1330,7 +1367,9 @@ private struct Sentence: View {
     private func who(_ m: WhoMenu, _ name: String) -> some View {
         let size = PkType.transcript.scaled(type)
         let font = UIFont(name: "ArchivoRoman-Bold", size: size) ?? .boldSystemFont(ofSize: size)
-        let w = ceil(((name + ":") as NSString).size(withAttributes: [.font: font]).width)
+        let w =
+            ceil(((name + ":") as NSString).size(withAttributes: [.font: font]).width)
+            + (recognized ? 4 + (sparkSize * size).rounded() : 0)
         return Menu {
             WhoItems(turn: m.turn, present: m.who.present, names: m.who.names, times: m.times)
         } label: {
@@ -1339,7 +1378,8 @@ private struct Sentence: View {
                 .contentShape(Rectangle())
         }
         .padding(.leading, -2)
-        .accessibilityLabel(L("speakers_name_label", name))
+        .accessibilityLabel(
+            L("speakers_name_label", recognized ? L("voices_recd_name", name) : name))
     }
 
     /// The words a move joined lit from where their 1.6 s has got to,
@@ -1399,7 +1439,12 @@ private struct Sentence: View {
             piece = piece.customAttribute(Mark(k: m.k, current: current))
             if current { piece = piece.foregroundStyle(Pk.onPlume) }
         }
-        return piece + Text(verbatim: " ")
+        guard recognized else { return piece + Text(verbatim: " ") }
+        // the mark 4 after the colon, as the desktop's (.pk-recd-w)
+        let side = (sparkSize * PkType.transcript.scaled(type)).rounded()
+        return piece + Text(verbatim: "\u{200A}\u{200A}")
+            + Text(Image(uiImage: sparkImage(side))).foregroundStyle(Pk.ink.opacity(0.55))
+            + Text(verbatim: " ")
     }
 }
 

@@ -280,6 +280,15 @@ struct Manage: View {
                             s.deleted(Speakers.shared.delete(part: true))
                         }
                     })
+            } else if o.some {
+                // part of the set is here and an update of the app needs
+                // more: Speakers is off until it comes, asked for here
+                out.append(
+                    Kept(
+                        id: "more:" + o.name, title: title,
+                        note: L("manage_speakers_more", mb(o.bytes)), bytes: 0,
+                        act: L("manage_update_get"), ask: nil
+                    ) { Downloads.shared.startSpeakers() })
             }
         }
         return out

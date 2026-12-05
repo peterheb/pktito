@@ -71,6 +71,8 @@ struct MarkedName: View {
     let name: String
     var text: CGFloat = 13
     var weight: Font? = nil
+    /// the name was recognized, not given by hand: its mark after it (Spark)
+    var recognized = false
     @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
@@ -83,6 +85,11 @@ struct MarkedName: View {
                 .foregroundStyle(Pk.ink)
                 .lineLimit(1)
                 .truncationMode(.tail)
+            if recognized {
+                Spark(text: text)
+                    .alignmentGuide(.firstTextBaseline) { $0.height }
+                    .padding(.leading, 4 - MarkSize.gap * em)
+            }
         }
     }
 }
@@ -206,10 +213,16 @@ struct RunningSpeakers: View {
 /// transcript give way to the text (Chips): Hide speakers, each speaker,
 /// which finds where they speak as a name does (the one found checked), and
 /// Rename, a speaker each (Android's SpeakersMenu; Peter, 2026-11-18: "my
-/// intuition is to click Speakers like I'll get a drop-down menu").
+/// intuition is to click Speakers like I'll get a drop-down menu"). A
+/// speaker whose name was recognized says so under it, where the desktop's
+/// menu has the mark: a menu's item has one image, and it is the speaker's
+/// color. Saved speakers… last, where the build recognizes them.
 struct People {
     let present: [Int]
     let nameOf: (Int) -> String
+    var recognized: (Int) -> Bool = { _ in false }
+    /// opens Saved speakers; nil where the build recognizes none
+    var saved: (() -> Void)? = nil
     /// the speaker found, 0 for none
     let found: Int
     let find: (Int) -> Void
@@ -231,6 +244,7 @@ struct SpeakersMenu<Face: View>: View {
             Button(L("speakers_hide")) { people.hide() }
             Section {
                 ForEach(people.present, id: \.self) { n in
+                    let recd = people.recognized(n)
                     Button {
                         if n != people.found { people.find(n) }
                     } label: {
@@ -239,15 +253,22 @@ struct SpeakersMenu<Face: View>: View {
                         } icon: {
                             Image(uiImage: markImage(n, scheme))
                         }
+                        if recd { Text(L("voices_recd")) }
                         if n == people.found { Image(systemName: "checkmark") }
                     }
-                    .accessibilityLabel(L("speakers_chip_label", people.nameOf(n)))
+                    .accessibilityLabel(
+                        L(
+                            "speakers_chip_label",
+                            recd ? L("voices_recd_name", people.nameOf(n)) : people.nameOf(n)))
                 }
             }
             Menu(L("speakers_rename_menu")) {
                 ForEach(people.present, id: \.self) { n in
                     Button(people.nameOf(n)) { people.rename(n) }
                 }
+            }
+            if let saved = people.saved {
+                Button(L("voices_open")) { saved() }
             }
             if let said = people.undo {
                 Section {
@@ -317,12 +338,17 @@ struct Flow: SwiftUI.Layout {
 /// its speaker speaks (Finder.findWho), the one found ringed, as the switch
 /// is while on. 32 tall, 44 to a finger past its edges. With all 8 of the
 /// diarizer's speakers in use, an (i) after them, wrapping with the last.
+/// A recognized name has its mark after it; Saved speakers… after the
+/// names, where the build recognizes them: this screen has no Speakers menu
+/// to open it from.
 struct Chips: View {
     let present: [Int]
     let nameOf: (Int) -> String
     /// the speaker found, whose name is pressed; 0 for none
     let found: Int
     let onFind: (Int) -> Void
+    var recognized: (Int) -> Bool = { _ in false }
+    var saved: (() -> Void)? = nil
 
     var body: some View {
         Flow(spacing: 2) {
@@ -336,16 +362,28 @@ struct Chips: View {
                     chip(n)
                 }
             }
+            if let saved {
+                Button(action: saved) {
+                    Text(L("voices_open"))
+                        .font(PkType.ui.font(13))
+                        .foregroundStyle(Pk.inkMuted)
+                        .padding(.horizontal, 8)
+                        .frame(minHeight: 32)
+                        .contentShape(Rectangle().inset(by: -6))
+                }
+                .buttonStyle(.plain)
+            }
         }
     }
 
     private func chip(_ n: Int) -> some View {
         let on = n == found
         let name = nameOf(n)
+        let recd = recognized(n)
         return Button {
             onFind(n)
         } label: {
-            MarkedName(n: n, name: name)
+            MarkedName(n: n, name: name, recognized: recd)
                 .frame(maxWidth: 260, alignment: .leading)
                 .fixedSize()
                 .padding(.horizontal, 8)
@@ -362,7 +400,7 @@ struct Chips: View {
                 .contentShape(Rectangle().inset(by: -6))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(L("speakers_chip_label", name))
+        .accessibilityLabel(L("speakers_chip_label", recd ? L("voices_recd_name", name) : name))
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 }

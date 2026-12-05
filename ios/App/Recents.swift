@@ -165,6 +165,20 @@ final class Recents {
         (try? JSONDecoder().decode(Listed.self, from: d))?.items ?? []
     }
 
+    /// What keeping a transcript gave: where the recording went, if it was
+    /// a copy held for it, and its speakers with the names an earlier
+    /// transcript of the file gave them by hand (ios.rs, pkapp_keep; voices.rs,
+    /// carry), if it had any to give.
+    struct Kept {
+        var moved: URL?
+        var carried: Carried?
+    }
+    struct Carried: Decodable {
+        let segments: [Segment]
+        let names: [String]
+        let stretches: [Stretch]
+    }
+
     /// A finished transcript at the top of the list, in place of an earlier
     /// one of the same file; its recording kept with it: one sent to pktito
     /// moved from incoming/ to copies/, else its bookmark. Off the main
@@ -173,18 +187,18 @@ final class Recents {
     nonisolated static func keep(
         _ item: RecentItem, transcript: Transcript, peaks: [UInt8], recording: URL,
         bookmark: Data?
-    ) -> URL? {
+    ) -> Kept {
         guard let itemJSON = try? JSONEncoder().encode(item),
             let tJSON = try? JSONEncoder().encode(transcript)
-        else { return nil }
+        else { return Kept() }
         let fm = FileManager.default
-        var moved: URL?
+        var kept = Kept()
         if held(recording) {
             let dst = copies.appendingPathComponent(item.id, isDirectory: true)
             // made again where the list was cleared (clear), out of the backups
             make(copies, backedUp: false)
             if (try? fm.moveItem(at: recording.deletingLastPathComponent(), to: dst)) != nil {
-                moved = dst.appendingPathComponent(recording.lastPathComponent)
+                kept.moved = dst.appendingPathComponent(recording.lastPathComponent)
             }
         } else if let bookmark {
             try? fm.createDirectory(at: bookmarks, withIntermediateDirectories: true)
@@ -198,12 +212,18 @@ final class Recents {
                 }
             }
         }
-        if let out { pkapp_free_string(out) }
+        if let out {
+            struct Answer: Decodable { let carried: Carried? }
+            kept.carried =
+                (try? JSONDecoder().decode(Answer.self, from: Data(bytes: out, count: strlen(out))))?
+                .carried
+            pkapp_free_string(out)
+        }
         Task { @MainActor in
             Recents.shared.refresh()
             Recents.shared.prune()
         }
-        return moved
+        return kept
     }
 
     /// A transcript of the list, as recent.rs keeps it.

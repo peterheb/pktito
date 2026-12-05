@@ -7,7 +7,8 @@ import UIKit
 /// from 1 by first word as pktito-c numbers them, eight at most, the
 /// diarizer's; a change of speaker ends a sentence, so a turn is a speaker's
 /// segments in a row. The names are the file's own, speaker n's at n - 1, ""
-/// for Speaker n: no voice is remembered between recordings. The start
+/// for Speaker n; a speaker named is recognized in other recordings, and
+/// named there (Voices). The start
 /// screen's switch (on) alone decides whether a new transcription finds
 /// them; the Speakers switch on a transcript finds, hides or shows that
 /// transcript's alone (Transcriber.hidden), and every format shared or
@@ -21,19 +22,31 @@ final class Speakers {
     /// The diarizer's most, and the colors' (the tokens' speaker1 to speaker8).
     nonisolated static let most = 8
 
-    /// The speaker model a build offers (ios.rs, pkapp_diarizer): its file's
-    /// name in the models folder.
+    /// The speaker models a build offers, a set (ios.rs, pkapp_diarizer; the
+    /// model that tells speakers apart, and the one that recognizes them in
+    /// other recordings): the first's file in the models folder, whether the
+    /// whole set is here (have) or part of it (some: an update of the app
+    /// added to the set), and the files still to download, bytes together,
+    /// or the set's size once it is here.
     struct Offer: Decodable, Equatable {
+        struct File: Decodable, Equatable {
+            let file: String
+            let bytes: Int64
+            let url: String
+        }
         let name: String
         let license: String
         let file: String
         let bytes: Int64
-        let url: String
+        let parts: [File]
         let kept: Int64
         let have: Bool
+        let some: Bool
 
-        /// its file, for URLSession (Downloader)
-        var part: Part { Part(file: file, bytes: bytes, sha256: "", url: URL(string: url)) }
+        /// the files to download, for URLSession (Downloader)
+        var wanted: [Part] {
+            parts.map { Part(file: $0.file, bytes: $0.bytes, sha256: "", url: URL(string: $0.url)) }
+        }
     }
 
     /// The turn starting at segment from: its segments, from through to,
@@ -92,14 +105,22 @@ final class Speakers {
     /// One diarizer at work at a time: a transcription's or a find's (with).
     nonisolated private static let working = NSLock()
     /// The recent list's writes of speakers, in the order they were made.
-    nonisolated private static let keeper = DispatchQueue(label: "net.pktito.app.speakers")
+    /// and the saved speakers' reads and writes among them (Voices)
+    nonisolated static let keeper = DispatchQueue(label: "net.pktito.app.speakers")
 
     private init() {}
 
-    /// The start screen's switch as it was kept, and the offer as the models folder has it.
+    /// The start screen's switch as it was kept, and the offer as the
+    /// models folder has it. The switch is off where the set is not whole,
+    /// after an update of the app that added to it: turned on, it asks for
+    /// what is missing (Peter, 2026-12-04: "they come as a set"). Not while
+    /// a download of the set that a run before began goes on
+    /// (Downloads.resumeAfterLaunch): that one was asked for.
     func load() {
-        on = UserDefaults.standard.bool(forKey: "speakers")
+        let d = UserDefaults.standard
+        on = d.bool(forKey: "speakers")
         refresh()
+        if on, let o = offer, !o.have, d.string(forKey: "downloading") != o.name { set(false) }
     }
 
     func set(_ value: Bool) {
@@ -144,7 +165,7 @@ final class Speakers {
             failed = true
         }
         Speakers.working.unlock()
-        if let o = offer { Downloader.shared.forget(o.file) }
+        if let o = offer { for p in o.parts { Downloader.shared.forget(p.file) } }
         refresh()
         return failed ? L("manage_cant_delete") : nil
     }
@@ -226,30 +247,91 @@ final class Speakers {
         return before
     }
 
-    /// Speaker s renamed v: a name of its own, or where v is another
-    /// speaker's, the two joined, the other's number with what it was before
-    /// for Undo. Nil where nothing changes.
+    /// Speaker n's name as it was given, "" for none.
+    static func given(_ names: [String], _ n: Int) -> String {
+        n >= 1 && n <= names.count ? names[n - 1].trimmingCharacters(in: .whitespaces) : ""
+    }
+
+    /// Speaker s named v by hand, "" taking their name away (app.js,
+    /// rename): a name of its own, or where v is another speaker's, the two
+    /// joined, the other's number with what it was before for Undo. Nil
+    /// where nothing changes. The name is theirs by hand then, not a
+    /// recognized one, and the saved person of that name is told this voice
+    /// is theirs (keep; voices.rs, renamed_by_hand): a join names the joined
+    /// speaker first, which alone would have told no one.
     func rename(_ s: Int, _ v: String) -> (other: Int?, before: Before)? {
         let t = Transcriber.shared
         let name = v.trimmingCharacters(in: .whitespaces)
-        if name.isEmpty || name == Speakers.nameOf(t.names, s) { return nil }
-        guard let other = Speakers.joinee(t.segments, t.names, s, name) else {
-            return (nil, edit { d in d.names = Speakers.named(d.names, s, name) })
+        if name.isEmpty && Speakers.given(t.names, s).isEmpty { return nil }
+        let other = name.isEmpty ? nil : Speakers.joinee(t.segments, t.names, s, name)
+        if other == nil && name == Speakers.nameOf(t.names, s) { return nil }
+        Voices.shared.named(s)
+        guard let other else {
+            return (nil, edit { d in Speakers.nameAll(&d, s, name) })
         }
         return (
             other,
             edit { d in
-                let changed = d.segments.indices.filter { d.segments[$0].speaker == s }
-                for k in changed { d.segments[k] = d.segments[k].by(other) }
-                d.stretches = d.stretches.map {
-                    $0.speaker == s ? Stretch(start: $0.start, end: $0.end, speaker: other) : $0
-                }
-                // no row of the reader's to light: the whole transcript's turns
-                if let a = changed.first, let b = changed.last {
-                    _ = Speakers.rejoin(&d.segments, a, b)
-                }
+                d.names = Speakers.named(d.names, s, Speakers.given(d.names, other))
+                Speakers.join(&d, s, into: other)
             }
         )
+    }
+
+    /// Speaker s named v, and with them the speakers joined into them: those
+    /// with no turn left who had s's name (app.js, nameAll). Told apart
+    /// again, they would be a saved person's voice under a name the
+    /// transcript no longer has.
+    private static func nameAll(_ d: inout Draft, _ s: Int, _ v: String) {
+        let old = given(d.names, s).lowercased()
+        let here = present(d.segments)
+        d.names = named(d.names, s, v)
+        if old.isEmpty { return }
+        for k in d.names.indices
+        where !here.contains(k + 1) && given(d.names, k + 1).lowercased() == old {
+            d.names[k] = v
+        }
+    }
+
+    /// Speaker s's turns given to speaker other: the two are one.
+    private static func join(_ d: inout Draft, _ s: Int, into other: Int) {
+        let changed = d.segments.indices.filter { d.segments[$0].speaker == s }
+        for k in changed { d.segments[k] = d.segments[k].by(other) }
+        d.stretches = d.stretches.map {
+            $0.speaker == s ? Stretch(start: $0.start, end: $0.end, speaker: other) : $0
+        }
+        // no row of the reader's to light: the whole transcript's turns
+        if let a = changed.first, let b = changed.last {
+            _ = rejoin(&d.segments, a, b)
+        }
+    }
+
+    /// Two speakers recognized as one person are one speaker (app.js,
+    /// joinRecognized; Peter, 2026-12-04): each speaker of recognized whose
+    /// name another speaker has joins that one, one named by hand before
+    /// one recognized, else the lower number. Kept, with no Undo: the names
+    /// came with it.
+    func joinRecognized(_ recognized: [Int]) {
+        let t = Transcriber.shared
+        guard t.transcript != nil, !t.running else { return }
+        var d = Draft(segments: t.segments, names: t.names, stretches: t.stretches)
+        var any = false
+        for s in Speakers.present(d.segments).sorted() where recognized.contains(s) {
+            let name = Speakers.given(d.names, s).lowercased()
+            if name.isEmpty { continue }
+            let same = Speakers.present(d.segments).filter {
+                $0 != s && Speakers.given(d.names, $0).lowercased() == name
+            }
+            guard
+                let to = same.first(where: { !recognized.contains($0) })
+                    ?? same.filter({ $0 < s }).min()
+            else { continue }
+            Speakers.join(&d, s, into: to)
+            any = true
+        }
+        guard any else { return }
+        t.respeak(d.segments, names: d.names, stretches: d.stretches)
+        keep()
     }
 
     func undo(_ b: Before) {
@@ -260,7 +342,9 @@ final class Speakers {
 
     /// Who said what in the transcript on the screen, one from before the
     /// switch: the diarizer over its recording, which takes seconds, not a
-    /// transcription again (Diarizer.find), and kept on the recent list.
+    /// transcription again (Diarizer.find), which keeps it on the recent
+    /// list with the names its speakers had by hand, if they were found
+    /// before; then they are heard, and named where recognized (Voices).
     /// failed hears why it could not, in the app's words.
     func find(failed: @escaping (String) -> Void) {
         let t = Transcriber.shared
@@ -299,7 +383,7 @@ final class Speakers {
                     let scoped = url.startAccessingSecurityScopedResource()
                     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                     return try Speakers.with(file) {
-                        try $0.find(url, name: name, transcript: tr, heard: heard)
+                        try $0.find(url, name: name, id: id, transcript: tr, heard: heard)
                     }
                 }
             }.value
@@ -316,12 +400,14 @@ final class Speakers {
             growing = []
             switch got {
             case .success(let found):
-                // the screen's transcript still, not one opened since
-                guard t.id == id, t.segments == tr.segments else { return }
-                t.respeak(
-                    found.segments, names: [], stretches: found.stretches,
-                    diarizer: found.diarizer)
-                keep()
+                // the screen's transcript still, not one opened since: the
+                // list has what was found either way
+                if t.id == id, t.segments == tr.segments {
+                    t.respeak(
+                        found.segments, names: found.names, stretches: found.stretches,
+                        diarizer: found.diarizer)
+                }
+                Voices.shared.hear(id)
             case .failure(let e):
                 trace("finding the speakers of \(name): \(e.localizedDescription)")
                 if let e = e as? CoreError, let key = e.key {
@@ -384,13 +470,16 @@ final class Speakers {
 
     /// The transcript on the screen kept on the recent list with its
     /// speakers as they are now, the writes in the order they were made.
-    private func keep() {
+    func keep() {
         let t = Transcriber.shared
         guard !t.id.isEmpty, let tr = t.transcript else { return }
         let id = t.id
         Speakers.keeper.async {
             do {
-                try Core.keepSpeakers(id, tr)
+                // a speaker named by hand is a saved person now, who may be
+                // recognized here too, under another number
+                let changed = try Core.keepSpeakers(id, tr)
+                if !changed.isEmpty { Task { @MainActor in Voices.shared.apply(changed) } }
             } catch {
                 trace("keeping the speakers of \(id): \(error.localizedDescription)")
             }

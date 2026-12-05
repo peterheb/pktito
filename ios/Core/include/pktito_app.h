@@ -62,8 +62,10 @@ char *pkapp_use_ane(uint64_t handle, const char *path);
  * handle, 0 for none) each segment's "speaker" and the "stretches" and
  * "diarizer". audio(ctx, seconds, fps or 0, peaks, count) once it is read;
  * update(ctx, fraction, segments JSON) after each chunk; both on the
- * calling thread. */
-char *pkapp_transcribe(uint64_t handle, uint64_t diar, const char *path, const char *name, void *ctx,
+ * calling thread. With voices, the recent list's folder ("" for none), its
+ * speakers' clips are kept for pkapp_hear. */
+char *pkapp_transcribe(uint64_t handle, uint64_t diar, const char *path, const char *name,
+                       const char *voices, void *ctx,
                        void (*audio)(void *ctx, double seconds, double fps, const uint8_t *peaks, size_t n),
                        void (*update)(void *ctx, double done, const char *segments));
 void pkapp_stop(void);
@@ -73,12 +75,13 @@ void pkapp_quiet(void);
  * speaker where speakers */
 char *pkapp_format(const char *transcript, const char *ext, const char *name, bool times, bool speakers);
 
-/* The speaker model this build offers: {"offer": {"name", "license",
- * "file", "bytes", "url", "kept", "have"}} or {"offer": null} */
+/* The speaker models this build offers, a set: {"offer": {"name",
+ * "license", "file", "bytes", "parts": [{"file", "bytes", "url"}], "kept",
+ * "have", "some"}} or {"offer": null} */
 char *pkapp_diarizer(const char *dir);
-/* Its file that URLSession brought, checked and put in place: {"path"} or
- * {"error", "key", "detail"} */
-char *pkapp_land_diarizer(const char *dir, const char *got);
+/* One of their files, file, that URLSession brought, checked and put in
+ * place: {"path"} or {"error", "key", "detail"} */
+char *pkapp_land_diarizer(const char *dir, const char *file, const char *got);
 /* Its files deleted, or with part what a download kept: {} or {"error"} */
 char *pkapp_delete_diarizer(const char *dir, bool part);
 /* {"handle"}: the speaker model at path, loaded, for pkapp_transcribe and
@@ -89,19 +92,49 @@ void pkapp_free_diarizer(uint64_t handle);
 /* Who said what in a finished Transcript, from its recording at path, not
  * transcribed again: the Transcript with its speakers. done(ctx, fraction
  * heard, bar JSON {"closed": ended since the last, "open"}) a whole percent
- * at a time, on the calling thread. */
+ * at a time, on the calling thread. With data, the recent list's folder,
+ * and id, its place on it: the names its speakers were given before, and
+ * their clips kept for pkapp_hear. */
 char *pkapp_find_speakers(uint64_t diar, const char *path, const char *name, const char *transcript,
-                          void *ctx, void (*done)(void *ctx, double done, const char *bar));
+                          const char *data, const char *id, void *ctx,
+                          void (*done)(void *ctx, double done, const char *bar));
 
 /* The recent list, in the folder data: {"items"} */
 char *pkapp_recent(const char *data);
+/* A finished transcript kept: {"items"}, and {"carried": {"segments",
+ * "names", "stretches"}} where its speakers took the names an earlier
+ * transcript of the file gave them */
 char *pkapp_keep(const char *data, const char *item, const char *transcript, const uint8_t *peaks, size_t n);
-/* A kept transcript's speakers as transcript has them now: {} or {"error"} */
+/* A kept transcript's speakers as transcript has them now: {"changed":
+ * [{"recent", "names", "proposed"}]}, the transcripts whose names a speaker
+ * named by hand changed, or {"error"} */
 char *pkapp_keep_speakers(const char *data, const char *id, const char *transcript);
 char *pkapp_open_recent(const char *data, const char *id);
 char *pkapp_forget(const char *data, const char *id);
 void pkapp_clear_recent(const char *data);
 char *pkapp_relink(const char *data, const char *id, const char *path, uint64_t size, uint64_t modified);
+
+/* Speakers recognized across recordings (voices.rs). data is the recent
+ * list's folder, dir the models folder.
+ * pkapp_hear: transcript id's speakers heard, after it is kept: {"names",
+ * "proposed"} where that named someone, else {}.
+ * pkapp_voices: {"offered", "on", "people": [{"id", "name", "transcripts",
+ * "voices": [{"id", "audio", "file"}]}]}.
+ * pkapp_voices_on, pkapp_voice_rename, pkapp_voice_forget: {"changed"}, as
+ * pkapp_keep_speakers. pkapp_voice_remove, pkapp_voices_delete_all: {}.
+ * pkapp_heard: {"speakers": those of transcript id with a clip to play,
+ * "proposed": those whose names were recognized}.
+ * pkapp_voice_wav, pkapp_heard_wav: {"path"}, a WAV to play. */
+char *pkapp_hear(const char *data, const char *dir, const char *id);
+char *pkapp_voices(const char *data);
+char *pkapp_voices_on(const char *data, bool on);
+char *pkapp_voice_rename(const char *data, const char *person, const char *name);
+char *pkapp_voice_forget(const char *data, const char *person);
+char *pkapp_voice_remove(const char *data, const char *person, const char *voice);
+char *pkapp_voices_delete_all(const char *data);
+char *pkapp_voice_wav(const char *data, const char *voice);
+char *pkapp_heard(const char *data, const char *id);
+char *pkapp_heard_wav(const char *data, const char *id, uint32_t n);
 
 /* {"key"}: what a model file pkapp_load refused means, for the app's words */
 char *pkapp_trouble(const char *why);

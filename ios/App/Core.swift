@@ -208,12 +208,13 @@ enum Core {
         return try take(pkapp_diarizer(Store.models.path), as: Answer.self).offer
     }
 
-    /// The speaker model's file that URLSession brought, at got, checked
-    /// and put in place, as land puts a model's.
-    static func landDiarizer(got: URL) throws -> URL {
+    /// One of the speaker models' files, file, that URLSession brought, at
+    /// got, checked and put in place, as land puts a model's.
+    static func landDiarizer(file: String, got: URL) throws -> URL {
         struct Landed: Decodable { let path: String }
         do {
-            let l = try take(pkapp_land_diarizer(Store.models.path, got.path), as: Landed.self)
+            let l = try take(
+                pkapp_land_diarizer(Store.models.path, file, got.path), as: Landed.self)
             return URL(fileURLWithPath: l.path)
         } catch let e as CoreError {
             guard let key = e.key else { throw e }
@@ -227,11 +228,84 @@ enum Core {
         _ = try take(pkapp_delete_diarizer(Store.models.path, part), as: Nothing.self)
     }
 
-    /// A kept transcript's speakers as transcript has them now, found or
-    /// changed on the screen (recent.rs, replace). Off the main thread.
-    static func keepSpeakers(_ id: String, _ transcript: Transcript) throws {
+    /// A kept transcript's speakers as transcript has them now, changed on
+    /// the screen (recent.rs, replace), and the transcripts whose names a
+    /// speaker named by hand changed (voices.rs, renamed_by_hand). Off the
+    /// main thread.
+    static func keepSpeakers(_ id: String, _ transcript: Transcript) throws -> [Voices.Renamed] {
         let json = String(decoding: try JSONEncoder().encode(transcript), as: UTF8.self)
-        _ = try take(pkapp_keep_speakers(Recents.data.path, id, json), as: Nothing.self)
+        return try take(pkapp_keep_speakers(Recents.data.path, id, json), as: Changed.self).changed
+    }
+
+    private struct Changed: Decodable { let changed: [Voices.Renamed] }
+    private struct Wav: Decodable { let path: String }
+
+    /// Transcript id's speakers heard, after it is kept: the clips cut from
+    /// its recording embedded and kept, and each speaker recognized
+    /// (ios.rs, pkapp_hear). Its names then and the speakers whose names
+    /// were recognized, or nil where no one was named. Seconds; off the main
+    /// thread.
+    static func hear(_ id: String) throws -> Voices.Renamed? {
+        struct Heard: Decodable {
+            let names: [String]?
+            let proposed: [Int]?
+        }
+        let h = try take(pkapp_hear(Recents.data.path, Store.models.path, id), as: Heard.self)
+        guard let names = h.names else { return nil }
+        return Voices.Renamed(recent: id, names: names, proposed: h.proposed ?? [])
+    }
+
+    /// Saved speakers: whether the build recognizes them at all, whether
+    /// recognizing is on, and the people (voices.rs, list).
+    static func voices() throws -> Voices.Listed {
+        try take(pkapp_voices(Recents.data.path), as: Voices.Listed.self)
+    }
+
+    static func voicesOn(_ on: Bool) throws -> [Voices.Renamed] {
+        try take(pkapp_voices_on(Recents.data.path, on), as: Changed.self).changed
+    }
+
+    /// A saved person renamed; to another's name, the two made one.
+    static func voiceRename(_ person: String, _ name: String) throws -> [Voices.Renamed] {
+        try take(pkapp_voice_rename(Recents.data.path, person, name), as: Changed.self).changed
+    }
+
+    static func voiceForget(_ person: String) throws -> [Voices.Renamed] {
+        try take(pkapp_voice_forget(Recents.data.path, person), as: Changed.self).changed
+    }
+
+    /// One voice of a person's several let go.
+    static func voiceRemove(_ person: String, _ voice: String) throws {
+        _ = try take(pkapp_voice_remove(Recents.data.path, person, voice), as: Nothing.self)
+    }
+
+    /// Every saved voice let go, the people and each transcript's clips.
+    static func voicesDeleteAll() throws {
+        _ = try take(pkapp_voices_delete_all(Recents.data.path), as: Nothing.self)
+    }
+
+    /// A saved voice's clip, to play.
+    static func voiceWav(_ voice: String) throws -> URL {
+        URL(fileURLWithPath: try take(pkapp_voice_wav(Recents.data.path, voice), as: Wav.self).path)
+    }
+
+    /// Transcript id's speakers with a clip to play, and those whose names
+    /// were recognized.
+    static func heard(_ id: String) -> (speakers: [Int], proposed: [Int]) {
+        struct Heard: Decodable {
+            let speakers: [Int]
+            let proposed: [Int]
+        }
+        let h = try? take(pkapp_heard(Recents.data.path, id), as: Heard.self)
+        return (h?.speakers ?? [], h?.proposed ?? [])
+    }
+
+    /// Speaker n of transcript id as they were heard in it, to play.
+    static func heardWav(_ id: String, _ n: Int) throws -> URL {
+        URL(
+            fileURLWithPath: try take(
+                pkapp_heard_wav(Recents.data.path, id, UInt32(n)), as: Wav.self
+            ).path)
     }
 
     /// What a model file the core refused for why means, as the strings'
@@ -304,7 +378,8 @@ final class Engine: @unchecked Sendable {
 
     /// The recording at file read and transcribed, as pktito transcribes
     /// one on every platform; with diar, who said what too, heard in the
-    /// same pass.
+    /// same pass, and their clips kept for Core.hear once the transcript is
+    /// on the recent list.
     func transcribe(_ file: URL, name: String, diar: Diarizer?, progress: Progress) throws
         -> Transcript
     {
@@ -312,7 +387,8 @@ final class Engine: @unchecked Sendable {
         defer { ctx.release() }
         let answer = file.withUnsafeFileSystemRepresentation { path in
             pkapp_transcribe(
-                handle, diar?.handle ?? 0, path, name, ctx.toOpaque(),
+                handle, diar?.handle ?? 0, path, name, diar == nil ? "" : Recents.data.path,
+                ctx.toOpaque(),
                 { ctx, seconds, fps, peaks, n in
                     let p = Unmanaged<Progress>.fromOpaque(ctx!).takeUnretainedValue()
                     p.heard(
@@ -362,9 +438,11 @@ final class Diarizer: @unchecked Sendable {
 
     /// Who said what in transcript, a finished one, from its recording at
     /// file, without transcribing it again (transcribe.rs, find): the
-    /// transcript with its speakers and no names yet. Seconds where a
-    /// transcription takes a minute.
-    func find(_ file: URL, name: String, transcript: Transcript, heard: Heard) throws
+    /// transcript with its speakers, kept on the recent list as id, with
+    /// the names they were given by hand if they were found before, and
+    /// their clips kept for Core.hear. Seconds where a transcription takes a
+    /// minute.
+    func find(_ file: URL, name: String, id: String, transcript: Transcript, heard: Heard) throws
         -> Transcript
     {
         struct Bar: Decodable {
@@ -375,7 +453,8 @@ final class Diarizer: @unchecked Sendable {
         let ctx = Unmanaged.passRetained(heard)
         defer { ctx.release() }
         let answer = file.withUnsafeFileSystemRepresentation { path in
-            pkapp_find_speakers(handle, path, name, json, ctx.toOpaque()) { ctx, done, bar in
+            pkapp_find_speakers(handle, path, name, json, Recents.data.path, id, ctx.toOpaque()) {
+                ctx, done, bar in
                 let h = Unmanaged<Heard>.fromOpaque(ctx!).takeUnretainedValue()
                 let b = bar.flatMap {
                     try? JSONDecoder().decode(Bar.self, from: Data(bytes: $0, count: strlen($0)))

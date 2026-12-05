@@ -14,7 +14,6 @@ struct Root: View {
     /// the window's height as if the keyboard weren't up
     @State private var tall: CGFloat = 0
     /// the name Rename's field holds while it is up
-    @State private var renamed = ""
 
     /// What the player loads anew for.
     private struct Playing: Equatable {
@@ -98,32 +97,20 @@ struct Root: View {
         .sheet(isPresented: Binding(get: { s.managing }, set: { s.managing = $0 })) {
             Manage().presentationBackground(Pk.ground)
         }
-        // Rename, from Who's speaking, in iOS's own question, which says so
-        // where the name typed is another speaker's (joins). Where the
-        // desktop's and Android's field opens with the name selected, so that
-        // typing replaces it, an alert's can't select: a speaker still
-        // "Speaker 2" starts empty, and a name given before is there to put
-        // right
-        .alert(
-            L("speakers_rename_title", s.renaming.map { Speakers.nameOf(t.names, $0) } ?? ""),
-            isPresented: Binding(get: { s.renaming != nil }, set: { if !$0 { s.renaming = nil } })
+        // Rename, from the Speakers menu and Who's speaking: the speaker's
+        // card (SpeakerCard), a sheet, where iOS's alert had a field alone
+        .sheet(
+            item: Binding(
+                get: { s.renaming.map(Renaming.init) }, set: { if $0 == nil { s.renaming = nil } })
         ) {
-            TextField(L("speakers_name"), text: $renamed)
-                .textInputAutocapitalization(.words)
-                .autocorrectionDisabled()
-                .submitLabel(.done)
-            Button(L("ask_cancel"), role: .cancel) { s.renaming = nil }
-            Button(L("speakers_rename_do")) {
-                if let n = s.renaming { s.renameSpeaker(n, renamed) }
-                s.renaming = nil
-            }
-        } message: {
-            if let n = s.renaming, let other = Speakers.joinee(t.segments, t.names, n, renamed) {
-                Text(L("speakers_joins", Speakers.nameOf(t.names, other)))
-            }
+            SpeakerCard(n: $0.id).presentationBackground(Pk.ground)
         }
-        .onChange(of: s.renaming) { _, n in
-            if let n { renamed = n <= t.names.count ? t.names[n - 1] : "" }
+        // Saved speakers, from the Speakers menu and the line under the strip
+        .sheet(
+            isPresented: Binding(
+                get: { Voices.shared.showing }, set: { Voices.shared.showing = $0 })
+        ) {
+            SavedSpeakers().presentationBackground(Pk.ground)
         }
         // the speaker model, asked for the first time either switch needs it:
         // the start screen's is on once its download is asked for, cancelled
@@ -137,9 +124,13 @@ struct Root: View {
             Button(L("ask_cancel"), role: .cancel) {}
             Button(L("speakers_download")) { s.downloadSpeakers(for: ask) }
         } message: { _ in
+            // after an update of the app that added to the set: what is
+            // missing, in words that hold whatever the set holds
+            let o = Speakers.shared.offer
             Text(
-                L(
-                    "speakers_ask_about", mb(Speakers.shared.offer?.bytes ?? 0), Speakers.most))
+                o?.some == true
+                    ? L("speakers_ask_more", mb(o?.bytes ?? 0))
+                    : L("speakers_ask_about", mb(o?.bytes ?? 0), Speakers.most))
         }
         // the speaker model downloaded for the switch on a transcript: the
         // speakers of the transcript shown found, where it has none (app.js,
@@ -180,6 +171,7 @@ struct Root: View {
         .task {
             await Models.shared.start()
             Speakers.shared.load()
+            Voices.shared.refresh()
             Downloads.shared.resumeAfterLaunch()
             Transcriber.shared.prepareIfNew()
             #if DEBUG
@@ -207,8 +199,11 @@ struct Root: View {
         /// (-speakers YES turns the switch on for the run): -findSpeakers finds
         /// those of the transcript opened; -who N finds speaker N; -moveRow I N
         /// gives sentence I to speaker N, as Change speaker does; -rename N
-        /// asks to rename speaker N; -askSpeakers asks to download their
-        /// model. -switch YES or NO sets the start screen's switch as a tap
+        /// asks to rename speaker N, their card, and with -typed TEXT that in
+        /// its field; -name N NAME, as often as there are speakers to name,
+        /// names speaker N once the transcript is done and its speakers
+        /// heard; -show voices opens Saved speakers; -askSpeakers asks to
+        /// download their model. -switch YES or NO sets the start screen's switch as a tap
         /// does, and -acceptAsk answers its question with Download;
         /// -dropSpeakers deletes the speaker model first; -toggleSpeakers
         /// presses the switch on the transcript opened, after -findSpeakers
@@ -321,6 +316,23 @@ struct Root: View {
                 }
             }
             let toggle = args.contains("-toggleSpeakers")
+            // -name N NAME, each: once the transcript is done, and five
+            // seconds on for its speakers to be heard (Voices.hear)
+            let naming = args.indices.filter { args[$0] == "-name" && $0 + 2 < args.count }
+                .compactMap { i in Int(args[i + 1]).map { ($0, args[i + 2]) } }
+            if !naming.isEmpty {
+                Task {
+                    let t = Transcriber.shared
+                    try? await Task.sleep(for: .seconds(1))
+                    while t.running { try? await Task.sleep(for: .milliseconds(100)) }
+                    try? await Task.sleep(for: .seconds(5))
+                    for (n, name) in naming {
+                        s.renameSpeaker(n, name)
+                        try? await Task.sleep(for: .seconds(1))
+                    }
+                }
+            }
+            SpeakerCard.typed = value("-typed")
             if args.contains("-findSpeakers") || who != nil || move != nil || rename != nil
                 || args.contains("-only") || flip != nil || toggle
             {
@@ -361,6 +373,7 @@ struct Root: View {
             switch value("-show") {
             case "about": s.about = true
             case "manage": s.managing = true
+            case "voices": Voices.shared.showing = true
             default: break
             }
             // a state as it would be, which no one taps to, for the screenshots
@@ -450,4 +463,9 @@ struct Root: View {
             s.start(w)
         }
     }
+}
+
+/// The speaker whose card is up (AppState.renaming), for the sheet.
+private struct Renaming: Identifiable {
+    let id: Int
 }

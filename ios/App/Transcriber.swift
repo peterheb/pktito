@@ -112,6 +112,7 @@ final class Transcriber {
         reopened = false
         why = nil
         locate = false
+        Voices.shared.reset()
     }
 
     #if DEBUG
@@ -162,6 +163,7 @@ final class Transcriber {
         done = 1
         reopened = true
         step = .done
+        Voices.shared.opened(id)
     }
 
     /// The transcript's speakers as Speakers changed or found them: its
@@ -361,7 +363,7 @@ final class Transcriber {
                     ])
                     // a copy sent to pktito is kept itself (Recents.keep)
                     let bookmark = Recents.held(url) ? nil : try? url.bookmarkData()
-                    let t =
+                    var t =
                         try diarizer.map { file in
                             try Speakers.with(file) {
                                 try engine.transcribe(url, name: name, diar: $0, progress: progress)
@@ -376,10 +378,17 @@ final class Transcriber {
                             size: UInt64(v?.fileSize ?? 0),
                             modified: UInt64(v?.contentModificationDate?.timeIntervalSince1970 ?? 0)
                         )
-                        let moved = Recents.keep(
+                        let kept = Recents.keep(
                             item, transcript: t, peaks: progress.peaks, recording: url,
                             bookmark: bookmark)
-                        return (t, moved)
+                        // the names its speakers were given by hand in the
+                        // transcript of this file it takes the place of
+                        if let c = kept.carried {
+                            t.segments = c.segments
+                            t.names = c.names
+                            t.stretches = c.stretches
+                        }
+                        return (t, kept.moved)
                     }
                     return (t, nil)
                 }.value
@@ -390,10 +399,15 @@ final class Transcriber {
                 // ended, a voice held late "other" (transcribe.rs, run_with;
                 // Android's TranscribeService)
                 segments = t.segments
+                names = t.names
                 stretches = t.stretches
                 done = t.complete ? 1 : done
                 step = t.complete ? .done : .stopped
-                if t.complete { ran() }
+                if t.complete {
+                    ran()
+                    // its speakers heard, and named where recognized
+                    if !t.stretches.isEmpty { Voices.shared.hear(id) }
+                }
             } catch {
                 // the app's words where the core gave a key: not the core's
                 // English, nor the file's name the header has, nor the

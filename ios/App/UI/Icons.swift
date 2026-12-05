@@ -53,6 +53,14 @@ struct PkIcon: View {
     static let external = PkIcon(paths: [
         "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6", "M15 3h6v6", "M10 14L21 3",
     ])
+    /// the mark of a recognized name (Saved.swift)
+    static let spark = PkIcon(
+        paths: ["M12 2l2.6 7.4L22 12l-7.4 2.6L12 22l-2.6-7.4L2 12l7.4-2.6z"], filled: true)
+    /// more, a row's menu: three dots of 1.4
+    static let dots = PkIcon(
+        paths: [5, 12, 19].map { x in
+            "M\(Double(x) - 1.4) 12a1.4 1.4 0 1 0 2.8 0a1.4 1.4 0 1 0 -2.8 0"
+        }, filled: true)
     static let play = PkIcon(paths: ["M6 3L20 12L6 21Z"], filled: true)
     static let pause = PkIcon(paths: ["M6 4h4v16H6z", "M14 4h4v16h-4z"], filled: true)
     private static let speaker = "M11 5L6 9H2v6h4l5 4z"
