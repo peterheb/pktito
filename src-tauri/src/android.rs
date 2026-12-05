@@ -801,7 +801,7 @@ pub extern "system" fn Java_net_pktito_app_Engine_findSpeakers<'a>(
                 x.end();
             }
             let segments = std::mem::take(&mut t.segments);
-            let (mut shown, mut sent, mut failed) = (0, 0, None);
+            let (mut shown, mut sent, mut failed) = (0, transcribe::Sent::default(), None);
             let tell = |done: f64, bar: &transcribe::SoFar| {
                 let pct = (done * 100.0) as u32;
                 if pct <= shown || failed.is_some() {
@@ -809,10 +809,12 @@ pub extern "system" fn Java_net_pktito_app_Engine_findSpeakers<'a>(
                 }
                 shown = pct;
                 // the bar's stretches ended since the last, and those going,
-                // as the window's find has them (main.rs, Finding)
-                let json = serde_json::json!({ "closed": &bar.closed[sent..], "open": &bar.open })
-                    .to_string();
-                sent = bar.closed.len();
+                // as the window's find has them (main.rs, Finding): all of
+                // them, "again", where the bar started over
+                let (again, closed) = sent.more(bar);
+                let json =
+                    serde_json::json!({ "closed": closed, "open": &bar.open, "again": again })
+                        .to_string();
                 // a frame of its own, so a long recording's calls leave no
                 // local references behind
                 let call = env.with_local_frame(2, |env| -> jni::errors::Result<()> {

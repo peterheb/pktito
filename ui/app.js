@@ -4667,13 +4667,16 @@ $("voices").addEventListener("click", (e) => {
 });
 
 listen("finding", (e) => {
-  const { recent, done, closed, open } = e.payload,
+  const { recent, done, closed, open, again } = e.payload,
     f = files.find((x) => x.recentId === recent && x.finding);
   if (!f) return;
   const g = f.finding;
   // the pace from the first, after the recording was read
   if (g.t0 == null) Object.assign(g, { t0: performance.now(), d0: done });
   g.done = done;
+  // the bar started over (a voice held late, transcribe.rs, SoFar): these
+  // are all of its stretches
+  if (again) g.closed = [];
   g.closed.push(...closed);
   g.open = open;
   showFinding(f);

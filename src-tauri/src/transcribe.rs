@@ -193,11 +193,42 @@ const FRAME: u32 = 1280;
 /// holds those that have ended, in the order they could be numbered; open
 /// those going where the rows stop, cut there. The stretches are
 /// pk_speaker_segments' runs over one half, found as the rows come
-/// (find_as_it_goes_is_found checks them against the end's).
+/// (find_as_it_goes_is_found checks them against the end's). drawn counts
+/// the times the bar started over: a voice held late takes rows already
+/// given (find_in), every stretch is found again, and closed may then be
+/// shorter than it was.
 #[derive(Default)]
 pub struct SoFar {
     pub closed: Vec<Stretch>,
     pub open: Vec<Stretch>,
+    pub drawn: u32,
+}
+
+/// What of a find's bar its caller has passed on to the screen, which
+/// keeps the stretches ended and is sent only the new ones (main.rs,
+/// Finding; ios.rs and android.rs, the bar's JSON).
+#[derive(Default)]
+pub struct Sent {
+    closed: usize,
+    drawn: u32,
+}
+
+impl Sent {
+    /// bar's stretches ended since the last call; and true where the bar
+    /// started over since then: all of them then, in place of what the
+    /// screen has. Taken as closed[sent..] alone, a 65-minute recording
+    /// whose bar started over with 325 stretches after 341 were sent
+    /// stopped the find (an iPhone 16e and the Simulator, 2026-12-05).
+    pub fn more<'a>(&mut self, bar: &'a SoFar) -> (bool, &'a [Stretch]) {
+        let again = bar.drawn != self.drawn;
+        if again {
+            self.drawn = bar.drawn;
+            self.closed = 0;
+        }
+        let from = self.closed.min(bar.closed.len());
+        self.closed = bar.closed.len();
+        (again, &bar.closed[from..])
+    }
 }
 
 /// find's bar as the diarizer's rows come (SoFar)
@@ -364,12 +395,15 @@ fn find_in(
         .max(1.0) as usize;
     let mut bar = Growing::new(model);
     let mut given = 0;
+    let mut drawn = 0;
     loop {
         let piece = (x.length().max(given * row) / 100).max(model.rate()) / row;
         let (rows, from) = hold.to(given + piece.max(1))?;
         let n = rows.len() / width;
         if from < given {
+            drawn += 1;
             bar = Growing::new(model);
+            bar.so_far.drawn = drawn;
         }
         bar.grow(model, rows, &spans);
         progress(
@@ -1122,6 +1156,50 @@ fn sentences(
         open.spk.drain(..used);
     }
     out
+}
+
+#[cfg(test)]
+mod sent {
+    use super::{Sent, SoFar, Stretch};
+
+    fn bar(n: usize, drawn: u32) -> SoFar {
+        let closed = (0..n)
+            .map(|i| Stretch {
+                start: i as f64,
+                end: i as f64 + 0.5,
+                speaker: 1,
+            })
+            .collect();
+        SoFar {
+            closed,
+            open: Vec::new(),
+            drawn,
+        }
+    }
+
+    /// The stretches a find's caller passes on: the new ones as the bar
+    /// grows, and all of them, said to be so, once it has started over,
+    /// shorter than it was (341 then 325, the recording that stopped a
+    /// find) or longer.
+    #[test]
+    fn a_bar_started_over_is_sent_whole() {
+        let mut sent = Sent::default();
+        // (the bar's length, the times it started over) and what goes on:
+        // whether as a whole, how many, the first one's start
+        for (n, drawn, again, count, first) in [
+            (300, 0, false, 300, 0.0),
+            (341, 0, false, 41, 300.0),
+            (325, 1, true, 325, 0.0),
+            (330, 1, false, 5, 325.0),
+            (400, 2, true, 400, 0.0),
+            (400, 2, false, 0, 0.0),
+        ] {
+            let b = bar(n, drawn);
+            let (whole, new) = sent.more(&b);
+            assert_eq!((whole, new.len()), (again, count), "{n} {drawn}");
+            assert!(new.first().is_none_or(|g| g.start == first), "{n} {drawn}");
+        }
+    }
 }
 
 #[cfg(test)]

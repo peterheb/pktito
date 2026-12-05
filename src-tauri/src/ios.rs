@@ -715,7 +715,8 @@ pub extern "C" fn pkapp_free_diarizer(handle: u64) {
 /// no names yet. done(ctx, fraction of the recording heard, the bar so far)
 /// a whole percent at a time, on this thread: the bar's JSON is the
 /// stretches ended since the last ("closed") and those going ("open"), as
-/// transcribe::SoFar has them. A recording that can't be read answers as
+/// transcribe::SoFar has them, and "again" where the bar started over:
+/// "closed" then all of it, in place of what the caller has. A recording that can't be read answers as
 /// pkapp_transcribe's does. With data, the folder of the recent list, and
 /// id, the transcript's place on it: the names its speakers were given by
 /// hand before, if they were found before (voices::carry, as the window's
@@ -747,7 +748,7 @@ pub extern "C" fn pkapp_find_speakers(
         // speakers and stretches)
         let x = pktito::Growing::new();
         let segments = std::mem::take(&mut t.segments);
-        let (mut shown, mut sent) = (0, 0);
+        let (mut shown, mut sent) = (0, transcribe::Sent::default());
         let tell = |done: f64, bar: &transcribe::SoFar| {
             let pct = (done * 100.0) as u32;
             if pct <= shown {
@@ -755,9 +756,10 @@ pub extern "C" fn pkapp_find_speakers(
             }
             shown = pct;
             // the bar's stretches ended since the last, and those going, as
-            // the window's find has them (main.rs, Finding)
-            let json = json!({ "closed": &bar.closed[sent..], "open": &bar.open }).to_string();
-            sent = bar.closed.len();
+            // the window's find has them (main.rs, Finding): all of them,
+            // "again", where the bar started over
+            let (again, closed) = sent.more(bar);
+            let json = json!({ "closed": closed, "open": &bar.open, "again": again }).to_string();
             let json = CString::new(json.replace('\0', "")).unwrap_or_default();
             done_fn(ctx, done, json.as_ptr());
         };

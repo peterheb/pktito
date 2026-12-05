@@ -898,13 +898,15 @@ struct Found {
 /// recent: done, 0 to 1, for the window's meter in play's place; and for its
 /// speaker bar, the stretches that have ended since the last (closed) and
 /// those going where the diarizer has got to (open), as transcribe::SoFar
-/// has them.
+/// has them; again where the bar started over, closed then all of it, in
+/// place of what the window has (transcribe::Sent).
 #[derive(Clone, Serialize)]
 struct Finding<'a> {
     recent: &'a str,
     done: f64,
     closed: &'a [transcribe::Stretch],
     open: &'a [transcribe::Stretch],
+    again: bool,
 }
 
 #[tauri::command]
@@ -937,21 +939,22 @@ fn speakers_of(app: &AppHandle, id: &str) -> Result<Found, Problem> {
     let heard_by = d.model.name();
     // a whole percent at a time: a 3-hour recording is fed in hundredths;
     // the stretches ended since the last one sent with each
-    let (mut shown, mut sent) = (0, 0);
+    let (mut shown, mut sent) = (0, transcribe::Sent::default());
     let tell = |done: f64, bar: &transcribe::SoFar| {
         let pct = (done * 100.0) as u32;
         if pct > shown {
             shown = pct;
+            let (again, closed) = sent.more(bar);
             let _ = app.emit(
                 "finding",
                 Finding {
                     recent: id,
                     done,
-                    closed: &bar.closed[sent..],
+                    closed,
                     open: &bar.open,
+                    again,
                 },
             );
-            sent = bar.closed.len();
         }
     };
     let (segments, stretches) = transcribe::find(

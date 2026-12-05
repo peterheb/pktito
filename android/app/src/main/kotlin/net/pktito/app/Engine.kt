@@ -37,7 +37,8 @@ object Engine {
         /**
          * The fraction of the recording the diarizer has heard, a whole percent at a time, and the
          * speaker bar so far as JSON: the stretches ended since the last ("closed") and those going
-         * where it has got to ("open"), each as the transcript's stretches are.
+         * where it has got to ("open"), each as the transcript's stretches are; and "again" where
+         * the bar started over, "closed" then all of it.
          */
         fun done(fraction: Double, bar: String)
     }

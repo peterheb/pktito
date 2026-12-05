@@ -430,10 +430,11 @@ final class Diarizer: @unchecked Sendable {
     deinit { pkapp_free_diarizer(handle) }
 
     /// What a find hears as it goes, on its thread: the fraction of the
-    /// recording heard, and the bar's stretches ended since the last and
-    /// those going.
+    /// recording heard, the bar's stretches ended since the last and those
+    /// going; and true where the bar started over (a voice held late,
+    /// transcribe.rs, SoFar): the stretches ended are then all of them.
     final class Heard: @unchecked Sendable {
-        var done: (Double, [Stretch], [Stretch]) -> Void = { _, _, _ in }
+        var done: (Double, [Stretch], [Stretch], Bool) -> Void = { _, _, _, _ in }
     }
 
     /// Who said what in transcript, a finished one, from its recording at
@@ -448,6 +449,7 @@ final class Diarizer: @unchecked Sendable {
         struct Bar: Decodable {
             let closed: [Stretch]
             let open: [Stretch]
+            let again: Bool?
         }
         let json = String(decoding: try JSONEncoder().encode(transcript), as: UTF8.self)
         let ctx = Unmanaged.passRetained(heard)
@@ -459,7 +461,7 @@ final class Diarizer: @unchecked Sendable {
                 let b = bar.flatMap {
                     try? JSONDecoder().decode(Bar.self, from: Data(bytes: $0, count: strlen($0)))
                 }
-                h.done(done, b?.closed ?? [], b?.open ?? [])
+                h.done(done, b?.closed ?? [], b?.open ?? [], b?.again ?? false)
             }
         }
         return try take(answer, as: Transcript.self)

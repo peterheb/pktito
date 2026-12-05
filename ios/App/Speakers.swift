@@ -366,7 +366,8 @@ final class Speakers {
         let heard = Diarizer.Heard()
         // the bar's stretches ended so far, on the find's thread
         var ended: [Stretch] = []
-        heard.done = { d, closed, open in
+        heard.done = { d, closed, open, again in
+            if again { ended = [] }
             ended += closed
             let now = ended + open
             Task { @MainActor in

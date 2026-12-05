@@ -304,6 +304,9 @@ object Speakers {
                             object : Engine.Heard {
                                 override fun done(fraction: Double, bar: String) {
                                     val o = JSONObject(bar)
+                                    // the bar started over (a voice held late,
+                                    // transcribe.rs, SoFar): these are all of it
+                                    if (o.optBoolean("again")) ended.clear()
                                     ended.addAll(Stretch.parse(o.optJSONArray("closed")))
                                     val now = ended + Stretch.parse(o.optJSONArray("open"))
                                     main.post {
