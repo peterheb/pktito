@@ -2,7 +2,6 @@ package net.pktito.app
 
 import android.content.Context
 import android.content.res.Resources
-import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -146,10 +145,18 @@ object Models {
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var stopCopy = false
     /**
-     * The model downloading by itself in a retired one's place, while the retired one is in use
-     * (retire): Manage models', as an update is, not the setup screen's (Downloads.faster).
+     * The model that took a retired one's place in the catalog, by name, while the retired one is
+     * in use and it is not here (retire): offered, on the start screen's line and in Manage models
+     * (Better model), and its download, once asked for, Manage models', as an update is, not the
+     * setup screen's (Downloads.faster).
      */
     var successor by mutableStateOf<String?>(null)
+    /** The retired model in use, which transcribes until its successor is here; Manage's row. */
+    var retired by mutableStateOf<Offer?>(null)
+    /**
+     * The offers said Not now to, by their keys (notices, notNow): the preferences' offers_seen.
+     */
+    private var seen by mutableStateOf<Set<String>>(emptySet())
 
     /** What refresh last told the log of the catalog. */
     private var told = ""
@@ -294,8 +301,13 @@ object Models {
         if (said != told) Log.i(TAG, said)
         told = said
         val p = prefs(context)
+        seen = p.getStringSet("offers_seen", null).orEmpty().toSet()
         all.find { it.name == p.getString("model", null) && it.retiredBy != null }
-            ?.let { retire(context, it, all) } ?: run { successor = null }
+            ?.let { retire(context, it, all) }
+            ?: run {
+                successor = null
+                retired = null
+            }
         // a retired model in use as its successor, whose place the screen names
         model = p.getString("model", null)?.let { n -> all.find { it.name == n }?.retiredBy ?: n }
         own = p.getString("model_file", null)?.let(::File)?.takeIf { it.isFile }
@@ -303,17 +315,18 @@ object Models {
     }
 
     /**
-     * A retired model in use (old): it transcribes until its successor is here, which downloads by
-     * itself meanwhile, on a network that isn't metered (a 650 MB download nobody started is not to
-     * go over a phone's data plan); then, while nothing transcribes, the successor is in use, the
-     * retired model's files go (Engine.delete), and one line says so (Peter, 2026-11-23), as the
-     * desktop's does (model.rs, retire).
+     * A retired model in use (old): it transcribes until its successor is here, which is offered
+     * and never downloaded unasked (Peter, 2026-11-26: "it began downloading the multilingual model
+     * immediately without asking -- rude!"; until then it came by itself on a network that isn't
+     * metered); then, while nothing transcribes, the successor is in use, the retired model's files
+     * go (Engine.delete), and one line says so (Peter, 2026-11-23), as the desktop's does
+     * (model.rs, retire).
      */
     private fun retire(context: Context, old: Offer, all: List<Offer>) {
         val by = all.find { it.name == old.retiredBy } ?: return
         if (!by.have) {
             successor = by.name
-            if (Downloads.state == null && unmetered(context)) Downloads.start(context, by)
+            retired = old
             return
         }
         if (Transcriber.running) return
@@ -324,13 +337,75 @@ object Models {
         Engine.delete(dir(context).path, old.name)
         Log.i(TAG, "${by.name} in ${old.name}'s place")
         successor = null
+        retired = null
         news = context.getString(R.string.models_replaced, label(context.resources, by.key))
         offers = catalog(context).filter { it.retiredBy == null }
     }
 
-    private fun unmetered(context: Context): Boolean {
-        val c = context.getSystemService(ConnectivityManager::class.java) ?: return false
-        return c.activeNetwork != null && !c.isActiveNetworkMetered
+    /** One thing offered: its key, what is offered by name and size, and the line's words. */
+    class Notice(val key: String, val text: String)
+
+    /**
+     * What this build has for this phone that is not here, each never downloaded unasked and all
+     * told the same way (Peter, 2026-12-04: one policy where each had its own), as the desktop's
+     * (app.js, offers): a retired model's successor, an NPU's edition of a model that runs here,
+     * the catalog's newer files for one, and what an update of the app added to the speaker models
+     * where some of them are here. The build's catalog against the models folder: nothing is asked
+     * of the network to know. One said Not now to stays unsaid until it is another (its key).
+     */
+    fun notices(context: Context): List<Notice> {
+        val res = context.resources
+        val out = ArrayList<Notice>()
+        for (o in offers) {
+            val label = label(res, o.key)
+            if (o.name == successor && !o.have && o.partial == 0L)
+                out +=
+                    Notice(
+                        "better:${o.name}",
+                        res.getString(R.string.upgrade_text, label, mb(o.bytes)),
+                    )
+            if (o.faster > 0)
+                out +=
+                    Notice(
+                        "faster:${o.name}:${o.faster}",
+                        res.getString(
+                            Editions.kind(
+                                context,
+                                R.string.offers_faster_phone,
+                                R.string.offers_faster_tablet,
+                                R.string.offers_faster_computer,
+                            ),
+                            label,
+                        ),
+                    )
+            if (o.update > 0)
+                out +=
+                    Notice(
+                        "update:${o.name}:${o.update}",
+                        res.getString(R.string.offers_update, label),
+                    )
+        }
+        Speakers.offer
+            ?.takeIf { it.some && !it.have }
+            ?.let { out += Notice("speakers:${it.bytes}", res.getString(R.string.offers_speakers)) }
+        return out
+    }
+
+    /**
+     * The start screen's one line for them (OfferLine): what it is where there is one, how many
+     * where several; null where each was said Not now to, and while a download goes.
+     */
+    fun notice(context: Context): String? {
+        val all = notices(context)
+        if (Downloads.state != null || all.all { it.key in seen }) return null
+        return all.singleOrNull()?.text
+            ?: context.resources.getQuantityString(R.plurals.offers_several, all.size, all.size)
+    }
+
+    /** Not now: what is offered now is not said again; Manage models keeps offering it. */
+    fun notNow(context: Context) {
+        seen = seen + notices(context).map { it.key }
+        prefs(context).edit().putStringSet("offers_seen", seen).apply()
     }
 
     /**
@@ -371,7 +446,9 @@ object Models {
      * records, a download's parts and an update waiting, and its refusals (Engine.delete).
      */
     fun delete(context: Context, o: Offer): String? {
-        val inUse = own == null && model == o.name
+        // a retired model in use is in use as its successor (refresh)
+        val inUse =
+            own == null && (model == o.name || (o.retiredBy != null && model == o.retiredBy))
         val loaded = Transcriber.loadedPath?.takeIf { path -> o.files.any { it.path == path } }
         if (Transcriber.running && (inUse || loaded != null))
             return context.getString(R.string.manage_cant_delete)
@@ -379,6 +456,8 @@ object Models {
         loaded?.let(Transcriber::letGo)
         Engine.delete(dir(context).path, o.name)
         if (o.files.any { it.exists() }) return context.getString(R.string.manage_cant_delete)
+        // the retired model gone, its successor is the setup screen's to download
+        o.retiredBy?.let { by -> prefs(context).edit().putString("model", by).apply() }
         return taken(context, if (inUse) next(offers, model, o.name) else null)
     }
 

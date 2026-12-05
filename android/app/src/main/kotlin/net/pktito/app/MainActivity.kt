@@ -558,6 +558,10 @@ class MainActivity : ComponentActivity() {
                             ::switchSpeakers,
                         )
                     },
+                // what this build offers that is not here, never downloaded unasked
+                offer = Models.notice(this@MainActivity),
+                manage = { managing = true },
+                notNow = { Models.notNow(this@MainActivity) },
             )
         val model =
             @Composable {
@@ -918,6 +922,7 @@ class MainActivity : ComponentActivity() {
                         faster = ::download,
                         close = { managing = false },
                     ),
+                    retired = Models.retired,
                 )
             }
         }

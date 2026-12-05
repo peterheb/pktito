@@ -1,6 +1,5 @@
 import CryptoKit
 import Foundation
-import Network
 
 /// A yes or no that threads share: a stop asked for, read by the work's thread.
 final class Flag: @unchecked Sendable {
@@ -79,25 +78,29 @@ final class Models {
     var copying: Copy?
     /// a word for the screen's toast once a model is in use: "English model ready"
     var news: String?
-    /// the model downloading by itself in a retired one's place while the
-    /// retired one is in use (retire): Manage models', not the setup
-    /// screen's (AppState.setup)
+    /// the model that took a retired one's place in the catalog, by name,
+    /// while the retired one is in use and it is not here (retire): offered,
+    /// on the start screen's line and in Manage models (Better model), and
+    /// its download, once asked for, Manage models', not the setup screen's
+    /// (AppState.setup)
     private(set) var successor: String?
+    /// the retired model in use, which transcribes until its successor is
+    /// here: Manage models' row
+    private(set) var retiredInUse: Offer?
     /// the retired models here, which transcribe until their successor is
-    /// (usable), and are never in Manage models
+    /// (usable)
     private var retired: [Offer] = []
     /// the defaults' model, which may be a retired one
     private var named: String?
-    /// whether the network is one that isn't metered, for a download nobody
-    /// started (retire)
-    private let path = NWPathMonitor()
+    /// the offers said Not now to, by their keys (notices, notNow): the
+    /// defaults' offers_seen
+    private var seen: Set<String> = []
 
     private let stopCopy = Flag()
     /// what refresh last told the log of the catalog
     private var told = ""
 
     private init() {
-        path.start(queue: .global(qos: .utility))
         refresh()
     }
 
@@ -148,7 +151,9 @@ final class Models {
         told = said
         let d = UserDefaults.standard
         named = d.string(forKey: "model")
+        seen = Set(d.stringArray(forKey: "offers_seen") ?? [])
         successor = nil
+        retiredInUse = nil
         if let old = retired.first(where: { $0.name == named }) { retire(old) }
         named = d.string(forKey: "model")
         // a retired model in use as its successor, whose place the screen names
@@ -159,22 +164,18 @@ final class Models {
     }
 
     /// A retired model in use (old): it transcribes until its successor is
-    /// here, which downloads by itself meanwhile, on a network that isn't
-    /// metered (a 650 MB download nobody started is not to go over a phone's
-    /// data plan); then, while nothing transcribes, the successor is in use,
-    /// the retired model's files go (Core.delete), and one line says so
-    /// (Peter, 2026-11-23), as the desktop's and Android's do (model.rs,
-    /// retire; Models.kt).
+    /// here, which is offered and never downloaded unasked (Peter,
+    /// 2026-11-26: "it began downloading the multilingual model immediately
+    /// without asking -- rude!"; until then it came by itself on a network
+    /// that isn't metered); then, while nothing transcribes, the successor
+    /// is in use, the retired model's files go (Core.delete), and one line
+    /// says so (Peter, 2026-11-23), as the desktop's and Android's do
+    /// (model.rs, retire; Models.kt).
     private func retire(_ old: Offer) {
         guard let byName = old.entry.retired_by, let by = offer(byName) else { return }
         if !by.have {
             successor = by.name
-            let p = path.currentPath
-            if Downloads.shared.state == nil, p.status == .satisfied, !p.isExpensive,
-                !p.isConstrained
-            {
-                Downloads.shared.start(by)
-            }
+            retiredInUse = old
             return
         }
         if Transcriber.shared.running { return }
@@ -231,7 +232,9 @@ final class Models {
     /// blocks while it is mapped (Android's Models.delete). What the toast
     /// says, if anything.
     func delete(_ o: Offer) -> String? {
-        let inUse = own == nil && model == o.name
+        // a retired model in use is in use as its successor (refresh)
+        let by = o.entry.retired_by
+        let inUse = own == nil && (model == o.name || (by != nil && model == by))
         if Transcriber.shared.running && (inUse || Transcriber.shared.loadedName == o.name) {
             return L("manage_cant_delete")
         }
@@ -239,7 +242,56 @@ final class Models {
         Transcriber.shared.letGo(o.name)
         Core.delete(o.name)
         Downloads.shared.forget(o.name)
+        // the retired model gone, its successor is the setup screen's to download
+        if let by { UserDefaults.standard.set(by, forKey: "model") }
         return taken(inUse ? next(model: model, deleting: o.name) : nil)
+    }
+
+    /// What this build has for this device that is not here, each never
+    /// downloaded unasked and all told the same way (Peter, 2026-12-04: one
+    /// policy where each had its own), as the desktop's (app.js, offers) and
+    /// Android's (Models.notices): a retired model's successor, the Neural
+    /// Engine's edition of a model that runs on the processor, the catalog's
+    /// newer files for one, and what an update of the app added to the
+    /// speaker models where some of them are here. The build's catalog
+    /// against the models folder: nothing is asked of the network to know.
+    /// Each by its key, so that one said Not now to stays unsaid until it is
+    /// another.
+    func notices() -> [(key: String, text: String)] {
+        var out: [(key: String, text: String)] = []
+        for o in offers {
+            let name = label(o.key)
+            if o.name == successor, !o.have, o.partial == 0 {
+                out.append(("better:\(o.name)", L("upgrade_text", name, mb(o.bytes))))
+            }
+            if o.faster > 0 {
+                out.append(
+                    ("faster:\(o.name):\(o.faster)", L("offers_faster_ios", deviceKind, name)))
+            }
+            if o.update > 0 {
+                out.append(("update:\(o.name):\(o.update)", L("offers_update", name)))
+            }
+        }
+        if let s = Speakers.shared.offer, s.some, !s.have {
+            out.append(("speakers:\(s.bytes)", L("offers_speakers")))
+        }
+        return out
+    }
+
+    /// The start screen's one line for them (OfferLine): what it is where
+    /// there is one, how many where several; nil where each was said Not now
+    /// to, and while a download goes.
+    var notice: String? {
+        let all = notices()
+        if Downloads.shared.state != nil || all.allSatisfy({ seen.contains($0.key) }) { return nil }
+        return all.count == 1 ? all[0].text : L("offers_several", count: all.count)
+    }
+
+    /// Not now: what is offered now is not said again; Manage models keeps
+    /// offering it.
+    func notNow() {
+        seen.formUnion(notices().map(\.key))
+        UserDefaults.standard.set(Array(seen).sorted(), forKey: "offers_seen")
     }
 
     /// The person's own file deleted, the copy of it the app kept.

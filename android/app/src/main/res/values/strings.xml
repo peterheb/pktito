@@ -219,6 +219,23 @@
     <string name="manage_update">Newer build</string>
     <string name="manage_update_text">A newer build of the %1$s model&#160;· %2$s&#160;MB&#160;download</string>
     <string name="manage_update_get">Update</string>
+    <!-- Manage models, the row that offers the model that took a retired one's place while the retired one is in use; its button is manage_get (manage.better) -->
+    <string name="manage_better">Better model</string>
+    <!-- what Better model offers, and the start screen's line for it alone; %1$s is the model's name in the menu, "Multilingual", %2$s its megabytes (upgrade.text) -->
+    <string name="upgrade_text">A better %1$s model: Parakeet Ultra, with fewer errors in 23 of its 25 languages&#160;· %2$s&#160;MB</string>
+    <!-- the start screen's line for what this version offers that is not downloaded, beside models_manage: it is not said again until something else is offered (upgrade.not_now) -->
+    <string name="upgrade_not_now">Not now</string>
+    <!-- the start screen's line where one thing is offered; %1$s is the model's name in the menu (offers.*) -->
+    <string name="offers_faster_phone">This phone\'s NPU can run the %1$s model faster.</string>
+    <string name="offers_faster_tablet">This tablet\'s NPU can run the %1$s model faster.</string>
+    <string name="offers_faster_computer">This computer\'s NPU can run the %1$s model faster.</string>
+    <string name="offers_update">A newer build of the %1$s model is available.</string>
+    <string name="offers_speakers">Speakers is off: updated model files are required for this version.</string>
+    <!-- the same line where several are offered -->
+    <plurals name="offers_several">
+        <item quantity="one">%d model update is available.</item>
+        <item quantity="other">%d model updates are available.</item>
+    </plurals>
     <!-- the NPU refused the model, which goes on with the processor, as iOS's prepare_cpu says it of the Neural Engine -->
     <string name="npu_cpu_phone">This phone\'s NPU can\'t run the model, so pktito uses its processor instead</string>
     <string name="npu_cpu_tablet">This tablet\'s NPU can\'t run the model, so pktito uses its processor instead</string>

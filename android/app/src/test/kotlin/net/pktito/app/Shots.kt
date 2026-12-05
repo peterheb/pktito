@@ -358,6 +358,7 @@ class Shots {
         npu: Boolean,
         faster: Boolean,
         refused: Boolean,
+        retiredBy: String? = null,
     ): Offer {
         val npuBytes = slim + graph
         val get =
@@ -380,6 +381,7 @@ class Shots {
             emptyList(),
             Part(File("$name.pkf"), whole, ""),
             taken = if (have) whole else partial,
+            retiredBy = retiredBy,
         )
     }
 
@@ -518,6 +520,7 @@ class Shots {
         compact: Boolean = true,
         faster: Boolean = false,
         spk: Speakers.Offer? = null,
+        retired: Offer? = null,
     ) =
         Manage(
             offers(
@@ -537,6 +540,7 @@ class Shots {
             toast,
             compact,
             ManageActions({}, {}, {}, {}, {}, {}, {}),
+            retired,
         )
 
     private val manageUp = { compose.onAllNodes(isDialog()).onFirst() }
@@ -1978,6 +1982,57 @@ class Shots {
                         0,
                         have = false,
                         some = true,
+                    )
+            )
+        }
+
+    // a retired model in use: its successor is offered, never downloaded unasked (Peter,
+    // 2026-11-26): the start screen's one line, and Manage models' Better model under the
+    // retired model's own row
+    private val better =
+        "A better Multilingual model: Parakeet Ultra, with fewer errors in 23 of its 25 " +
+            "languages\u00a0· 648\u00a0MB"
+
+    private fun offering(text: String) = ReadyActions({}, {}, {}, {}, {}, offer = text)
+
+    @Test
+    fun readyOffer() = shot("ready-offer", false) { Ready(emptyList(), offering(better), models) }
+
+    @Test
+    fun readyOfferRecentDark() =
+        shot("ready-offer-recent", true) { Ready(recent, offering(better), models) }
+
+    @Test
+    fun readyOfferWide() =
+        shot("ready-offer", false, wide = true) {
+            Ready(recent, offering("2 model updates are available."), models)
+        }
+
+    @Test
+    fun readyOfferNarrow() =
+        shot("ready-offer-360", false, narrow = true, xa = true) {
+            Ready(recent, offering(better), models)
+        }
+
+    @Test
+    fun manageBetter() =
+        shot("manage-better", false, act = manageUp) {
+            manageModels(
+                retired =
+                    offer(
+                        "parakeet-tdt-0.6b-v3-retired",
+                        "multilingual",
+                        languages,
+                        "",
+                        647_552_644,
+                        0,
+                        0,
+                        true,
+                        0,
+                        false,
+                        false,
+                        false,
+                        retiredBy = "parakeet-tdt-0.6b-v3",
                     )
             )
         }

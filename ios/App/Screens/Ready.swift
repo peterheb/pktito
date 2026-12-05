@@ -97,6 +97,30 @@ struct Drop: View {
 /// and the model in use on the column's top edge, the zone, and with
 /// transcripts on the recent list the list under it; without, the column
 /// in the middle.
+/// Under the zone, what this build has for this device that is not here
+/// (Models.notices; app.js, upgrade): the words, which wrap, then Manage
+/// models…, where it is downloaded and stays offered, and Not now, which
+/// holds until a later build offers something else. Nothing is downloaded
+/// unasked (Peter, 2026-11-26).
+private struct OfferLine: View {
+    let text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(text)
+                .pk(PkType.small)
+                .foregroundStyle(Pk.inkMuted)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 4) {
+                LinkButton(text: L("models_manage")) { AppState.shared.managing = true }
+                LinkButton(text: L("upgrade_not_now")) { Models.shared.notNow() }
+            }
+            .padding(.leading, -4)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 struct Ready: View {
     /// the top row and the zone, as tall as their text size and language make them
     @State private var zone: CGFloat = 330
@@ -114,7 +138,10 @@ struct Ready: View {
                 // list is what gives way
                 VStack(spacing: 24) {
                     TopRow()
-                    Drop()
+                    VStack(alignment: .leading, spacing: 12) {
+                        Drop()
+                        if let offer = Models.shared.notice { OfferLine(text: offer) }
+                    }
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) {

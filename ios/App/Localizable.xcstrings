@@ -1092,6 +1092,18 @@
         }
       }
     },
+    "manage_better": {
+      "extractionState": "manual",
+      "comment": "Manage models, the row that offers the model that took a retired one's place while the retired one is in use; its button is manage_get (manage.better)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Better model"
+          }
+        }
+      }
+    },
     "manage_cant_delete": {
       "extractionState": "manual",
       "localizations": {
@@ -1795,6 +1807,98 @@
           "stringUnit": {
             "state": "translated",
             "value": "This tablet's NPU can't run the model, so pktito uses its processor instead"
+          }
+        }
+      }
+    },
+    "offers_faster_computer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This computer's NPU can run the %1$@ model faster."
+          }
+        }
+      }
+    },
+    "offers_faster_ios": {
+      "extractionState": "manual",
+      "comment": "the start screen's line where the Neural Engine's edition of a model is offered, as Android's offers_faster_phone; %1$s is \"iPhone\" or \"iPad\", %2$s the model's name in the menu",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This %1$@'s Neural Engine can run the %2$@ model faster."
+          }
+        }
+      }
+    },
+    "offers_faster_phone": {
+      "extractionState": "manual",
+      "comment": "the start screen's line where one thing is offered; %1$s is the model's name in the menu (offers.*)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This phone's NPU can run the %1$@ model faster."
+          }
+        }
+      }
+    },
+    "offers_faster_tablet": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This tablet's NPU can run the %1$@ model faster."
+          }
+        }
+      }
+    },
+    "offers_several": {
+      "extractionState": "manual",
+      "comment": "the same line where several are offered",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld model update is available."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld model updates are available."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "offers_speakers": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speakers is off: updated model files are required for this version."
+          }
+        }
+      }
+    },
+    "offers_update": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A newer build of the %1$@ model is available."
           }
         }
       }
@@ -3150,6 +3254,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "Video · %1$@"
+          }
+        }
+      }
+    },
+    "upgrade_not_now": {
+      "extractionState": "manual",
+      "comment": "the start screen's line for what this version offers that is not downloaded, beside models_manage: it is not said again until something else is offered (upgrade.not_now)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not now"
+          }
+        }
+      }
+    },
+    "upgrade_text": {
+      "extractionState": "manual",
+      "comment": "what Better model offers, and the start screen's line for it alone; %1$s is the model's name in the menu, \"Multilingual\", %2$s its megabytes (upgrade.text)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A better %1$@ model: Parakeet Ultra, with fewer errors in 23 of its 25 languages · %2$@ MB"
           }
         }
       }

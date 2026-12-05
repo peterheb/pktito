@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -144,7 +145,39 @@ class ReadyActions(
     val forget: (id: String) -> Unit,
     val clear: () -> Unit,
     val speakers: TellApart? = null,
+    /** What this build offers that is not here, in a line (Models.notice); null for nothing. */
+    val offer: String? = null,
+    /** The line's Manage models…, where each is downloaded, and its Not now (Models.notNow). */
+    val manage: () -> Unit = {},
+    val notNow: () -> Unit = {},
 )
+
+/**
+ * Under the zone, what this build has for this device that is not here (Models.notices; app.js,
+ * upgrade): the words, which wrap, then Manage models…, where it is downloaded and stays offered,
+ * and Not now, which holds until a later build offers something else; the two whole, on the words'
+ * line where they fit and under them where not. Nothing is downloaded unasked (Peter, 2026-11-26).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OfferLine(text: String, onManage: () -> Unit, onNotNow: () -> Unit) {
+    FlowRow(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(0.dp),
+    ) {
+        Text(
+            text,
+            style = Type.small,
+            color = pk.inkMuted,
+            modifier = Modifier.padding(vertical = 2.dp),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            LinkButton(stringResource(R.string.models_manage), onManage)
+            LinkButton(stringResource(R.string.upgrade_not_now), onNotNow)
+        }
+    }
+}
 
 /**
  * The start screen's switch, Tell speakers apart (Speakers.on): the one thing that decides whether
@@ -262,7 +295,13 @@ fun Ready(recent: List<Recents.Item>, a: ReadyActions, model: @Composable () -> 
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
             TopRow(a, model, Modifier.onSizeChanged { top = it.height })
-            Drop(a, Modifier.fillMaxWidth().onSizeChanged { zone = it.height })
+            Column(
+                Modifier.onSizeChanged { zone = it.height },
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Drop(a, Modifier.fillMaxWidth())
+                a.offer?.let { OfferLine(it, a.manage, a.notNow) }
+            }
             if (listed)
                 Recent(
                     recent,

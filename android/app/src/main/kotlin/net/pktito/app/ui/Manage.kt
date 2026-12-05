@@ -122,6 +122,12 @@ fun Manage(
     toast: String?,
     compact: Boolean,
     a: ManageActions,
+    /**
+     * A retired model in use (Models.retired), which the catalog's list no longer has: its row,
+     * where its successor's would be, and under it the successor offered, Better model, with
+     * Download, even after Not now on the start screen's line
+     */
+    retired: Offer? = null,
 ) {
     val p = pk
     val res = LocalResources.current
@@ -136,6 +142,59 @@ fun Manage(
         for (o in offers) {
             val label = Models.label(res, o.key)
             val d = download?.takeIf { it.name == o.name }
+            if (retired != null && retired.retiredBy == o.name) {
+                val inUse = own == null && o.name == model
+                val then = Models.next(offers, model, o.name)
+                add(
+                    Kept(
+                        "have:${retired.name}",
+                        label,
+                        note(
+                            res,
+                            "${retired.name}$DOT" +
+                                res.getString(R.string.manage_size, mb(retired.taken)),
+                            inUse,
+                            p.ok,
+                        ),
+                        retired.taken,
+                        delete,
+                        !(running && (inUse || retired.files.any { it.path == loaded })),
+                        res.getString(R.string.manage_ask_title, label) to
+                            when {
+                                !inUse -> res.getString(R.string.manage_ask_text, mb(retired.taken))
+                                then != null ->
+                                    res.getString(
+                                        R.string.manage_ask_text_switch,
+                                        mb(retired.taken),
+                                        Models.label(res, then.key),
+                                    )
+                                else ->
+                                    res.getString(
+                                        R.string.manage_ask_text_last,
+                                        mb(retired.taken),
+                                    )
+                            },
+                    ) {
+                        a.delete(retired)
+                    }
+                )
+                if (!o.have && d == null)
+                    add(
+                        Kept(
+                            "better:${o.name}",
+                            res.getString(R.string.manage_better),
+                            AnnotatedString(
+                                res.getString(R.string.upgrade_text, label, mb(o.bytes))
+                            ),
+                            0,
+                            res.getString(R.string.manage_get),
+                            true,
+                            null,
+                        ) {
+                            a.faster(o)
+                        }
+                    )
+            }
             when {
                 o.have -> {
                     val inUse = own == null && o.name == model

@@ -168,6 +168,18 @@
     <string name="manage_update">[Ńęwęř bűįłď ····]</string>
     <string name="manage_update_text">[Ą ńęwęř bűįłď őf țhę %1$s mőďęł&#160;· %2$s&#160;MB&#160;ďőwńłőąď ····· ····· ·]</string>
     <string name="manage_update_get">[Űpďąțę ···]</string>
+    <string name="manage_better">[Bęțțęř mőďęł ·····]</string>
+    <string name="upgrade_text">[Ą bęțțęř %1$s mőďęł: Pąřąkęęț Űłțřą, wįțh fęwęř ęřřőřș įń 23 őf įțș 25 łąńgűągęș&#160;· %2$s&#160;MB ····· ····· ····· ···]</string>
+    <string name="upgrade_not_now">[Ńőț ńőw ····]</string>
+    <string name="offers_faster_phone">[Țhįș phőńę\'ș ŃPŰ čąń řűń țhę %1$s mőďęł fąșțęř. ····· ····· ··]</string>
+    <string name="offers_faster_tablet">[Țhįș țąbłęț\'ș ŃPŰ čąń řűń țhę %1$s mőďęł fąșțęř. ····· ····· ···]</string>
+    <string name="offers_faster_computer">[Țhįș čőmpűțęř\'ș ŃPŰ čąń řűń țhę %1$s mőďęł fąșțęř. ····· ····· ···]</string>
+    <string name="offers_update">[Ą ńęwęř bűįłď őf țhę %1$s mőďęł įș ąvąįłąbłę. ····· ····· ··]</string>
+    <string name="offers_speakers">[Șpęąkęřș įș őff: űpďąțęď mőďęł fįłęș ąřę řęqűįřęď főř țhįș vęřșįőń. ····· ····· ······]</string>
+    <plurals name="offers_several">
+        <item quantity="one">[%d mőďęł űpďąțę įș ąvąįłąbłę. ····· ··]</item>
+        <item quantity="other">[%d mőďęł űpďąțęș ąřę ąvąįłąbłę. ····· ···]</item>
+    </plurals>
     <string name="npu_cpu_phone">[Țhįș phőńę\'ș ŃPŰ čąń\'ț řűń țhę mőďęł, șő pkțįțő űșęș įțș přőčęșșőř įńșțęąď ····· ····· ····· ·]</string>
     <string name="npu_cpu_tablet">[Țhįș țąbłęț\'ș ŃPŰ čąń\'ț řűń țhę mőďęł, șő pkțįțő űșęș įțș přőčęșșőř įńșțęąď ····· ····· ····· ·]</string>
     <string name="npu_cpu_computer">[Țhįș čőmpűțęř\'ș ŃPŰ čąń\'ț řűń țhę mőďęł, șő pkțįțő űșęș įțș přőčęșșőř įńșțęąď ····· ····· ····· ··]</string>

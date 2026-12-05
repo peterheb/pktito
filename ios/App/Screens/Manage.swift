@@ -165,6 +165,38 @@ struct Manage: View {
         for o in m.offers {
             let name = label(o.key)
             let dl = d?.name == o.name ? d : nil
+            // a retired model in use, which the catalog's list no longer
+            // has: its row where its successor's would be, and under it the
+            // successor offered, Better model, with Download, even after Not
+            // now on the start screen's line (Android's Manage)
+            if let old = m.retiredInUse, old.entry.retired_by == o.name {
+                let inUse = m.own == nil && o.name == m.model
+                let bytes = old.entry.bytes
+                let text: String
+                if !inUse {
+                    text = L("manage_ask_text", mb(bytes))
+                } else if let then = m.next(model: m.model, deleting: o.name) {
+                    text = L("manage_ask_text_switch", mb(bytes), label(then.key))
+                } else {
+                    text = L("manage_ask_text_last", mb(bytes))
+                }
+                out.append(
+                    Kept(
+                        id: "have:" + old.name, title: name,
+                        note: old.name + dot + L("manage_size", mb(bytes)),
+                        inUse: inUse, bytes: bytes, act: L("manage_delete"),
+                        enabled: !(t.running && (inUse || t.loadedName == old.name)),
+                        ask: (L("manage_ask_title", name), text)
+                    ) { s.deleted(m.delete(old)) })
+                if !o.have && dl == nil {
+                    out.append(
+                        Kept(
+                            id: "better:" + o.name, title: L("manage_better"),
+                            note: L("upgrade_text", name, mb(o.bytes)), bytes: 0,
+                            act: L("manage_get"), ask: nil
+                        ) { Downloads.shared.start(o) })
+                }
+            }
             if o.have {
                 let inUse = m.own == nil && o.name == m.model
                 let bytes = o.entry.bytes
