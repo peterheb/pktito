@@ -79,6 +79,18 @@ object Icons {
             "M15 3h6v6",
             "M10 14L21 3",
         )
+    // the mark of a recognized name (ui/app.js, ICON.spark; Saved.kt)
+    val spark =
+        icon("spark", "M12 2l2.6 7.4L22 12l-7.4 2.6L12 22l-2.6-7.4L2 12l7.4-2.6z", filled = true)
+    // more, a row's menu: three dots of 1.4
+    val dots =
+        icon(
+            "dots",
+            "M3.6 12a1.4 1.4 0 1 0 2.8 0a1.4 1.4 0 1 0 -2.8 0",
+            "M10.6 12a1.4 1.4 0 1 0 2.8 0a1.4 1.4 0 1 0 -2.8 0",
+            "M17.6 12a1.4 1.4 0 1 0 2.8 0a1.4 1.4 0 1 0 -2.8 0",
+            filled = true,
+        )
     val play = icon("play", "M6 3L20 12L6 21Z", filled = true)
     val pause = icon("pause", "M6 4h4v16H6z", "M14 4h4v16h-4z", filled = true)
     // the speaker, and its sound: two waves from half the volume up, one

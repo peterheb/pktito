@@ -9,8 +9,14 @@
      Android saves none of it there until it is under again: a transcript
      is about 0.76 MB an hour of recording (chapter 1 of Alice, 10:40, 135
      KB on the emulator, 2026-11-01), so a list of 50 passes it past some
-     33 hours. -->
+     33 hours. Of the saved speakers (files/voices, voices.rs) it takes the
+     list alone, index.json: who they are and what recognizes them. Their
+     clips stay behind, 190 KB each, up to five a person and eight a
+     transcript, which would pass the 25 MB by themselves and stop the
+     transcripts' backup with them: on a restored phone the speakers are
+     recognized as before, and Play is dimmed where a clip is not there. -->
 <full-backup-content>
     <include domain="file" path="recent/" />
+    <include domain="file" path="voices/index.json" />
     <include domain="sharedpref" path="pktito.xml" />
 </full-backup-content>

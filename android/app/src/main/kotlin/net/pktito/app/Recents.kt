@@ -58,7 +58,7 @@ object Recents {
      * Where recent.rs keeps the list, its recent/: the app's files, which Android's backup takes
      * (backup_rules.xml). A list from before, in no_backup, moves here the first time (moveList).
      */
-    private fun data(context: Context): String {
+    internal fun data(context: Context): String {
         if (!moved)
             synchronized(this) {
                 if (!moved)
@@ -323,25 +323,35 @@ object Recents {
      * A finished transcript at the top of the list, in place of an earlier one of the same file, as
      * the desktop keeps one (main.rs, job): item, the list's fields; transcript,
      * Engine.transcribe's; peaks, its loudness. On the transcription's thread; the list is the
-     * screen's once it is posted, and the copies of those it let go go then.
+     * screen's once it is posted, and the copies of those it let go go then. What it gives: the
+     * transcript's speakers with the names an earlier transcript of the file gave them by hand
+     * ({segments, names, stretches}; voices.rs, carry), null where it had none to give.
      */
-    fun keep(context: Context, item: JSONObject, transcript: String, peaks: ByteArray) {
-        val list = parse(Engine.keep(data(context), item.toString(), transcript, peaks))
+    fun keep(
+        context: Context,
+        item: JSONObject,
+        transcript: String,
+        peaks: ByteArray,
+    ): JSONObject? {
+        val kept = JSONObject(Engine.keep(data(context), item.toString(), transcript, peaks))
+        val list = parse(kept.getJSONArray("items").toString())
         main.post {
             items = list
             drop(context, list)
             release(context, list)
         }
+        return kept.optJSONObject("carried")
     }
 
     /** A transcript of the list as it is kept, for Transcriber.reopen. */
     fun load(context: Context, id: String): String = Engine.openRecent(data(context), id)
 
     /**
-     * Transcript id's speakers as transcript, a transcript's JSON, has them now: found, or changed
-     * on the screen (Speakers). Off the main thread.
+     * Transcript id's speakers as transcript, a transcript's JSON, has them now, changed on the
+     * screen (Speakers), and what that changed of the transcripts' names (Engine.keepSpeakers). Off
+     * the main thread.
      */
-    fun keepSpeakers(context: Context, id: String, transcript: String) =
+    fun keepSpeakers(context: Context, id: String, transcript: String): String =
         Engine.keepSpeakers(data(context), id, transcript)
 
     /**

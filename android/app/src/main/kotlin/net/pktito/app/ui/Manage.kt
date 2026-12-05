@@ -66,6 +66,8 @@ class ManageActions(
     /** A model here on the CPU made faster, its NPU's edition downloaded (Downloads.parts). */
     val faster: (Offer) -> Unit,
     val close: () -> Unit,
+    /** What the speaker models' set still lacks downloaded (Downloads.startSpeakers). */
+    val updateSpeakers: () -> Unit = {},
 )
 
 /**
@@ -307,6 +309,23 @@ fun Manage(
                         }
                     )
                 }
+                // part of the set is here and an update of the app needs more: Speakers is off
+                // until it comes, asked for here
+                s.some ->
+                    add(
+                        Kept(
+                            "more:${s.name}",
+                            title,
+                            AnnotatedString(
+                                res.getString(R.string.manage_speakers_more, mb(s.bytes))
+                            ),
+                            0,
+                            res.getString(R.string.manage_update_get),
+                            true,
+                            null,
+                            a.updateSpeakers,
+                        )
+                    )
             }
         }
     }

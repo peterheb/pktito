@@ -200,6 +200,7 @@ object Transcriber {
         reopened = false
         why = null
         locate = false
+        Voices.reset()
     }
 
     /** Back to the start screen, the transcript let go. */
@@ -250,11 +251,16 @@ object Transcriber {
                 .apply {
                     if (names.isNotEmpty()) put("names", JSONArray(names))
                     o.optJSONArray("stretches")?.let { put("stretches", it) }
+                    // kept with it through a change to its speakers (Engine.keepSpeakers)
+                    o.optString("diarizer").takeIf { it.isNotEmpty() }?.let { put("diarizer", it) }
+                    if (hidden) put("hidden", true)
                 }
                 .toString()
         done = 1.0
         reopened = true
         step = "done"
+        // which of its names were recognized, and whose clips there are to play
+        Voices.opened(id)
     }
 
     /** The segments of Engine.transcribe's JSON. */

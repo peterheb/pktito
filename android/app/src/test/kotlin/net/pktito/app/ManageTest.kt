@@ -162,7 +162,7 @@ class ManageTest {
     @Test
     fun theSpeakerModelCountsInTheTotal() {
         show(both, speakers = speakerModel(true))
-        compose.onNodeWithText("Speaker model").assertExists()
+        compose.onNodeWithText("Speaker models").assertExists()
         // the two models' 1,248,960,392 bytes and the speaker model's 100,498,048
         compose.onNodeWithText("1.35\u00a0GB", substring = true).assertExists()
     }

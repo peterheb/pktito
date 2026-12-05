@@ -105,7 +105,9 @@ object Engine {
      * The recording open at fd, read and transcribed on this thread: the transcript. fd stays the
      * caller's; name is what an error calls it. One that can't be read throws its problem
      * (problem). With diar (loadDiarizer's, or 0 for none), each segment one speaker's and saying
-     * whose, the diarizer heard in the same pass, and the speakers' stretches with them.
+     * whose, the diarizer heard in the same pass, and the speakers' stretches with them. With
+     * voices, the recent list's folder (Recents.data), a complete transcript's speakers are cut for
+     * hear; "" keeps none.
      */
     @JvmStatic
     external fun transcribe(
@@ -114,6 +116,7 @@ object Engine {
         fd: Int,
         name: String,
         kept: Kept?,
+        voices: String,
         progress: Progress,
     ): String
 
@@ -154,9 +157,11 @@ object Engine {
     ): String
 
     /**
-     * The diarizer the app offers, as JSON: its name, licence, file and bytes, what a download that
-     * stopped kept of it, and whether it is in dir, the models folder; "" where this build has
-     * none.
+     * The speaker models the app offers, a set (the diarizer, and where the build has one the model
+     * that recognizes a speaker across recordings), as JSON: the diarizer's name, licence and file;
+     * have, whether the whole set is in dir, the models folder; some, whether part of it is and the
+     * rest is to come; bytes, the files still to download, or the set's once it is here; kept, what
+     * a download that stopped kept of them. "" where this build has none.
      */
     @JvmStatic external fun diarizer(dir: String): String
 
@@ -178,9 +183,10 @@ object Engine {
 
     /**
      * Who said what in a finished transcript, from its recording open at fd, without transcribing
-     * it again: the transcript with each segment one speaker's, the speakers' stretches, and no
-     * names; heard told how far it has got, and the bar as it fills. One that can't be read throws
-     * its problem, as transcribe does.
+     * it again: the transcript with each segment one speaker's and the speakers' stretches, kept on
+     * the recent list in data as transcript id, with the names its speakers were given by hand
+     * before, if they were found before, and their clips cut for hear; heard told how far it has
+     * got, and the bar as it fills. One that can't be read throws its problem, as transcribe does.
      */
     @JvmStatic
     external fun findSpeakers(
@@ -189,13 +195,11 @@ object Engine {
         name: String,
         transcript: String,
         kept: Kept?,
+        data: String,
+        id: String,
         heard: Heard,
     ): String
 
-    /**
-     * A kept transcript's speakers as transcript has them now, found or changed on the screen: its
-     * segments, names and stretches in place of the ones it was kept with.
-     */
     /**
      * The kept recordings in dir (Kept) of every transcript but keep's, a JSON list of the recent
      * list's ids, newest first, let go, and the oldest past the cache's cap.
@@ -205,7 +209,54 @@ object Engine {
     /** Transcript to takes transcript from's kept recording, where it has none (audiocache.rs). */
     @JvmStatic external fun adoptKept(dir: String, from: String, to: String)
 
-    @JvmStatic external fun keepSpeakers(data: String, id: String, transcript: String)
+    /**
+     * A kept transcript's speakers as transcript has them now, changed on the screen: its segments,
+     * names and stretches in place of the ones it was kept with. A speaker named by hand is saved
+     * as that person, or told to be them, and the people recognized wherever else they speak:
+     * {"changed": the transcripts whose names that changed, each {recent, names, proposed}}.
+     */
+    @JvmStatic external fun keepSpeakers(data: String, id: String, transcript: String): String
+
+    /**
+     * Transcript id's speakers heard, once it is kept: the clips transcribe or findSpeakers cut
+     * from its recording embedded with the model in dir, the models folder, and each speaker
+     * recognized: {"names", "proposed"} where that named someone, else {}. Seconds, off the main
+     * thread.
+     */
+    @JvmStatic external fun hear(data: String, dir: String, id: String): String
+
+    /**
+     * Saved speakers (voices.rs): {"offered": whether this build recognizes speakers across
+     * recordings, "on", "people": each {id, name, transcripts, voices: [{id, audio, file}]}}.
+     */
+    @JvmStatic external fun voices(data: String): String
+
+    /** Recognizing turned on or off: {"changed"}, as keepSpeakers gives it. */
+    @JvmStatic external fun voicesOn(data: String, on: Boolean): String
+
+    /** A saved person renamed; to another person's name, the two made one: {"changed"}. */
+    @JvmStatic external fun voiceRename(data: String, person: String, name: String): String
+
+    /** A saved person forgotten: {"changed"}. */
+    @JvmStatic external fun voiceForget(data: String, person: String): String
+
+    /** Every saved voice let go, the people and each transcript's clips. */
+    @JvmStatic external fun voicesDeleteAll(data: String): String
+
+    /** One voice of a person's several let go. */
+    @JvmStatic external fun voiceRemove(data: String, person: String, voice: String): String
+
+    /** A saved voice's clip, a WAV to play: {"path"}; an IOException where there is none. */
+    @JvmStatic external fun voiceWav(data: String, voice: String): String
+
+    /**
+     * Transcript id's speakers as they were heard: {"speakers": those with a clip to play,
+     * "proposed": those whose names were recognized}.
+     */
+    @JvmStatic external fun heard(data: String, id: String): String
+
+    /** Speaker n of transcript id as heard in it, a WAV to play: {"path"}, or an IOException. */
+    @JvmStatic external fun heardWav(data: String, id: String, n: Int): String
 
     /**
      * The recent list in data, the app's files (Recents.data), newest first, as JSON: each
@@ -218,8 +269,10 @@ object Engine {
 
     /**
      * A finished transcript at the top of the list, in place of an earlier one of the same file:
-     * item, the list's fields, as JSON; transcript, what transcribe gave; peaks, its loudness. The
-     * list after.
+     * item, the list's fields, as JSON; transcript, what transcribe gave; peaks, its loudness.
+     * {"items": the list after}, and where the names its speakers were given by hand in the
+     * transcript it takes the place of were carried over, {"carried": {segments, names,
+     * stretches}}.
      */
     @JvmStatic
     external fun keep(data: String, item: String, transcript: String, peaks: ByteArray): String

@@ -75,11 +75,12 @@ import net.pktito.app.ui.Opened
 import net.pktito.app.ui.PktitoTheme
 import net.pktito.app.ui.Ready
 import net.pktito.app.ui.ReadyActions
-import net.pktito.app.ui.RenameSpeaker
+import net.pktito.app.ui.SavedSpeakers
 import net.pktito.app.ui.Setup
 import net.pktito.app.ui.SetupActions
 import net.pktito.app.ui.Side
 import net.pktito.app.ui.Sound
+import net.pktito.app.ui.SpeakerCard
 import net.pktito.app.ui.SpeakersView
 import net.pktito.app.ui.TellApart
 import net.pktito.app.ui.Timebase
@@ -90,6 +91,7 @@ import net.pktito.app.ui.WorkActions
 import net.pktito.app.ui.byFinger
 import net.pktito.app.ui.clock
 import net.pktito.app.ui.findIn
+import net.pktito.app.ui.firstTurns
 import net.pktito.app.ui.heardIn
 import net.pktito.app.ui.itemIn
 import net.pktito.app.ui.pk
@@ -143,7 +145,7 @@ class MainActivity : ComponentActivity() {
     private var undo by mutableStateOf<Pair<String, Speakers.Before>?>(null)
     /** the last change undo was, kept past its toast for the Speakers menu (SpeakersView.undo) */
     private var last by mutableStateOf<Pair<String, Speakers.Before>?>(null)
-    /** The speaker Rename is up for (RenameSpeaker). */
+    /** The speaker whose card is up (SpeakerCard). */
     private var renaming by mutableStateOf<Int?>(null)
     /**
      * The speaker model's download, asked about: for the start screen's switch (Speakers.on), or
@@ -233,6 +235,7 @@ class MainActivity : ComponentActivity() {
         Editions.ask(this, 1000)
         Models.refresh(this)
         Speakers.load(this)
+        Voices.load(this)
         Models.start(this)
         Recents.refresh(this)
         Recents.prune(this)
@@ -574,6 +577,10 @@ class MainActivity : ComponentActivity() {
                     onManage = { managing = true },
                 )
             }
+        // the speakers whose names were recognized from other recordings (Voices), marked
+        // until they are named by hand, at their first turn in the text
+        val recd = if (review && spoken && Voices.offered) Voices.proposed else emptyList()
+        val marked = remember(recd, t.transcript) { firstTurns(t.segments, recd) }
         val work =
             @Composable {
                 Work(
@@ -735,6 +742,11 @@ class MainActivity : ComponentActivity() {
                                 undo = null
                             },
                             lifted = undo != null || toast != null || speakersNote() != null,
+                            recognized = { it in recd },
+                            saved = if (Voices.offered) ({ Voices.showing = true }) else null,
+                            marked = marked,
+                            explain = !Voices.seen && present.any { it in recd },
+                            gotIt = Voices::gotIt,
                             times = { u ->
                                 val tb = base.copy(video = t.fps, duration = t.duration)
                                 "${tb.at(u.start)}–${tb.at(u.end)}"
@@ -831,16 +843,11 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 renaming?.let { n ->
-                    RenameSpeaker(
-                        Speakers.nameOf(resources, t.names, n),
-                        joins = { v ->
-                            Speakers.joinee(resources, t.segments, t.names, n, v)?.let {
-                                getString(
-                                    R.string.speakers_joins,
-                                    Speakers.nameOf(resources, t.names, it),
-                                )
-                            }
-                        },
+                    SpeakerCard(
+                        n,
+                        t.id,
+                        t.segments,
+                        t.names,
                         onRename = { v ->
                             renaming = null
                             renameSpeaker(n, v)
@@ -853,7 +860,10 @@ class MainActivity : ComponentActivity() {
                 if (ask != null && offer != null)
                     Confirm(
                         getString(R.string.speakers_ask_title),
-                        getString(R.string.speakers_ask_about, mb(offer.bytes), Speakers.MOST),
+                        // after an update of the app that added to the set: what is missing, in
+                        // words that hold whatever the set holds
+                        if (offer.some) getString(R.string.speakers_ask_more, mb(offer.bytes))
+                        else getString(R.string.speakers_ask_about, mb(offer.bytes), Speakers.MOST),
                         getString(R.string.speakers_download),
                         onYes = {
                             askSpeakers = null
@@ -867,6 +877,9 @@ class MainActivity : ComponentActivity() {
                         safe = true,
                     )
             }
+            // Saved speakers, from the Speakers menu, the names' line and the line under them
+            if (Voices.showing)
+                SavedSpeakers(compact = maxWidth < 600.dp) { Voices.showing = false }
             if (managing) {
                 // the room left, again after each delete, not each frame of a transcript playing
                 val free =
@@ -897,6 +910,7 @@ class MainActivity : ComponentActivity() {
                         deletePart = { deleted(Models.deletePart(this@MainActivity, it)) },
                         deleteOwn = { deleted(Models.deleteOwn(this@MainActivity)) },
                         deleteSpeakers = { deleted(Speakers.delete(this@MainActivity, it)) },
+                        updateSpeakers = { Downloads.startSpeakers(this@MainActivity) },
                         stop = {
                             Downloads.cancel(this@MainActivity)
                             deleted(null)

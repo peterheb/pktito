@@ -23,25 +23,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -49,7 +42,6 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -62,11 +54,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
@@ -163,6 +151,22 @@ class SpeakersView(
      * heard
      */
     val said: (Seg) -> Int? = { null },
+    /**
+     * whether speaker n's name was recognized from another recording, not given by hand (Voices):
+     * its mark after it (Spark), until it is
+     */
+    val recognized: (Int) -> Boolean = { false },
+    /** opens Saved speakers; null where the build recognizes none */
+    val saved: (() -> Unit)? = null,
+    /**
+     * the sentences that open a recognized speaker's first turn, by their place in the transcript:
+     * where the name's mark stands in the text, there alone (at every turn it was 183 marks in one
+     * transcript, Peter, 2026-12-04)
+     */
+    val marked: Set<Int> = emptySet(),
+    /** the line that says what the mark means, until Got it, once (RecognizedLine) */
+    val explain: Boolean = false,
+    val gotIt: () -> Unit = {},
 ) {
     companion object {
         val NONE =
@@ -260,7 +264,14 @@ fun RowScope.Mark(n: Int, text: TextUnit = Type.ui.fontSize, gap: Boolean = true
  * Find's; else the menus' ui.
  */
 @Composable
-fun Marked(n: Int, name: String, modifier: Modifier = Modifier, small: Boolean = false) {
+fun Marked(
+    n: Int,
+    name: String,
+    modifier: Modifier = Modifier,
+    small: Boolean = false,
+    /** the name was recognized: its mark after it (Spark) */
+    recognized: Boolean = false,
+) {
     val style =
         if (small) Type.ui.copy(fontSize = 13.sp, lineHeight = 16.sp)
         else Type.ui.copy(fontWeight = FontWeight.W500, lineHeight = 20.sp)
@@ -268,12 +279,16 @@ fun Marked(n: Int, name: String, modifier: Modifier = Modifier, small: Boolean =
         Mark(n, style.fontSize)
         Text(
             name,
-            Modifier.alignBy(FirstBaseline),
+            Modifier.alignBy(FirstBaseline).weight(1f, fill = false),
             style = style,
             color = pk.ink,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        if (recognized) {
+            Spacer(Modifier.width(4.dp))
+            Spark(style.fontSize, Modifier.alignBy { it.measuredHeight })
+        }
     }
 }
 
@@ -340,25 +355,40 @@ fun SpeakersSwitch(
  * speakers are shown opens this, where a touch had turned them off (Peter, 2026-11-18: "my
  * intuition is to click Speakers like I'll get a drop-down menu"): Hide speakers, then each
  * speaker's mark and name, which finds where they speak as a chip does (the one found checked), and
- * beside it a person with a pencil that renames them.
+ * beside it a person with a pencil that opens their card (SpeakerCard); a name that was recognized
+ * says so under it; then Saved speakers…, where the build recognizes them.
+ *
+ * Opened from the found speaker's own name under the search (WhoBadge; of, their number) it is that
+ * speaker's: Rename them…, one tap, then the other speakers, to find one of them instead. What is
+ * the transcript's stays the switch's menu, which the x beside the name brings back (Peter,
+ * 2026-12-05: the two menus may differ, and a name tapped should offer to rename that speaker).
  */
 @Composable
-fun SpeakersMenu(open: Boolean, close: () -> Unit, spk: SpeakersView, found: Int) {
+fun SpeakersMenu(open: Boolean, close: () -> Unit, spk: SpeakersView, found: Int, of: Int = 0) {
     val p = pk
     Menu(open, close) {
-        Item(stringResource(R.string.speakers_hide), null) {
-            close()
-            spk.toggle()
-        }
-        if (spk.present.isNotEmpty()) MenuLine()
-        for (n in spk.present) {
+        if (of != 0)
+            Item(stringResource(R.string.speakers_rename, spk.nameOf(of)), null) {
+                close()
+                spk.rename(of)
+            }
+        else
+            Item(stringResource(R.string.speakers_hide), null) {
+                close()
+                spk.toggle()
+            }
+        val listed = spk.present.filter { it != of }
+        if (listed.isNotEmpty()) MenuLine()
+        for (n in listed) {
             val name = spk.nameOf(n)
+            val recd = spk.recognized(n)
+            val said = if (recd) stringResource(R.string.voices_recd_name, name) else name
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(
                     Modifier.weight(1f)
                         .control(
                             CornerSm,
-                            label = stringResource(R.string.speakers_chip_label, name),
+                            label = stringResource(R.string.speakers_chip_label, said),
                         ) {
                             close()
                             spk.find(n)
@@ -368,7 +398,24 @@ fun SpeakersMenu(open: Boolean, close: () -> Unit, spk: SpeakersView, found: Int
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Marked(n, name, Modifier.weight(1f))
+                    Column(Modifier.weight(1f)) {
+                        Marked(n, name)
+                        // under the name, from where its letters start: the menu's own words
+                        // for it, where the names over a wider screen have the mark
+                        if (recd)
+                            Text(
+                                stringResource(R.string.voices_recd),
+                                style = Type.small.copy(lineHeight = 1.4.em),
+                                color = p.inkMuted,
+                                modifier =
+                                    Modifier.padding(
+                                        start =
+                                            with(LocalDensity.current) {
+                                                (Type.ui.fontSize.toPx() * MARK).roundToInt().toDp()
+                                            } + markGap()
+                                    ),
+                            )
+                    }
                     if (n == found)
                         Icon(
                             Icons.check,
@@ -377,21 +424,31 @@ fun SpeakersMenu(open: Boolean, close: () -> Unit, spk: SpeakersView, found: Int
                             modifier = Modifier.padding(start = 8.dp).size(16.dp),
                         )
                 }
-                Box(
-                    Modifier.control(
-                            CornerSm,
-                            label = stringResource(R.string.speakers_rename, name),
-                        ) {
-                            close()
-                            spk.rename(n)
-                        }
-                        .size(48.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.who, null, tint = p.inkMuted, modifier = Modifier.size(18.dp))
-                }
+                // the found speaker's menu is for finding another: Rename is its first item
+                if (of == 0)
+                    Box(
+                        Modifier.control(
+                                CornerSm,
+                                label = stringResource(R.string.speakers_rename, name),
+                            ) {
+                                close()
+                                spk.rename(n)
+                            }
+                            .size(48.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.who, null, tint = p.inkMuted, modifier = Modifier.size(18.dp))
+                    }
             }
         }
+        if (of == 0)
+            spk.saved?.let { saved ->
+                MenuLine()
+                Item(stringResource(R.string.voices_open), null) {
+                    close()
+                    saved()
+                }
+            }
         spk.undo?.let { said ->
             MenuLine()
             Item(stringResource(R.string.speakers_undo), null, note = AnnotatedString(said)) {
@@ -408,7 +465,8 @@ fun SpeakersMenu(open: Boolean, close: () -> Unit, spk: SpeakersView, found: Int
  * little: at 48 for a finger the lines of a full eight were 50 dp apart with 16 of words, gappy
  * beside the desktop's (Peter, 2026-11-14). A finger's touch is still 48: Compose widens a smaller
  * target's reach to the system's least (ViewConfiguration.minimumTouchTargetSize), the nearer
- * target taking a touch two reach.
+ * target taking a touch two reach. A recognized name has its mark after it; Saved speakers… after
+ * the names, where the build recognizes them (app.js, the names' line).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -420,6 +478,8 @@ fun Chips(
     /** the speaker found, whose name is pressed; 0 for none */
     found: Int,
     modifier: Modifier,
+    recognized: (Int) -> Boolean = { false },
+    saved: (() -> Unit)? = null,
 ) {
     val p = pk
     val tall = 32.dp
@@ -432,6 +492,8 @@ fun Chips(
         fun chip(n: Int) {
             val name = nameOf(n)
             val on = n == found
+            val recd = recognized(n)
+            val said = if (recd) stringResource(R.string.voices_recd_name, name) else name
             Row(
                 // the name found ringed, as the switch is while on (app.css,
                 // .pk-chip[aria-pressed])
@@ -439,7 +501,7 @@ fun Chips(
                     .control(
                         CornerSm,
                         if (on) p.tint else Color.Transparent,
-                        label = stringResource(R.string.speakers_chip_label, name),
+                        label = stringResource(R.string.speakers_chip_label, said),
                     ) {
                         onFind(n)
                     }
@@ -448,7 +510,7 @@ fun Chips(
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Marked(n, name, Modifier.widthIn(max = 240.dp), small = true)
+                Marked(n, name, Modifier.widthIn(max = 240.dp), small = true, recognized = recd)
             }
         }
         for ((k, n) in present.withIndex()) {
@@ -463,6 +525,10 @@ fun Chips(
                 }
             else chip(n)
         }
+        if (saved != null)
+            Box(Modifier.heightIn(min = tall).padding(start = 8.dp), Alignment.Center) {
+                LinkButton(stringResource(R.string.voices_open), saved)
+            }
     }
 }
 
@@ -505,16 +571,25 @@ private fun Limit(tall: Dp) {
  * A turn's name opening its first sentence's text (app.css, .pk-speaker): the name bold with a
  * colon, as the saved files have it ("Speaker 1: ..."), a link that opens Who's speaking. Peter's
  * pick of three (2026-11-14): over the row the name read as a heading of its own. No mark before
- * it: the turn's line beside it is in its speaker's colour (TurnLine). The sentence's own text
- * starts at the length this returns.
+ * it: the turn's line beside it is in its speaker's colour (TurnLine). A recognized name has its
+ * mark after the colon (SPARK, the text's inline content; sparkInline), at the speaker's first turn
+ * alone. The sentence's own text starts at the length this returns; the name and its colon are
+ * name.length + 1 from the start.
  */
 fun AnnotatedString.Builder.speakerName(
     name: String,
     styles: TextLinkStyles,
+    /** a recognized name's mark, by its words for a reader ("Recognized"); null for none */
+    recognized: String? = null,
     onClick: () -> Unit,
 ): Int {
     withLink(LinkAnnotation.Clickable("speaker", styles) { onClick() }) {
         withStyle(SpanStyle(fontWeight = FontWeight.W700)) { append("$name:") }
+    }
+    if (recognized != null) {
+        // the mark 4 after the colon, as the desktop's (.pk-recd-w)
+        append("\u200A\u200A")
+        appendInlineContent(SPARK, "($recognized)")
     }
     append(" ")
     return length
@@ -666,95 +741,6 @@ private fun Radio(n: Int, name: String, checked: Boolean, onClick: () -> Unit) {
         // mark-gap either side of the mark, not a 12 dp column for it (design, Baseline)
         Spacer(Modifier.width(markGap()))
         Marked(n, name, Modifier.weight(1f))
-    }
-}
-
-/**
- * Rename, from a speaker's chip or Who's speaking (app.js, renameIn), as a Modal: a field with the
- * name, chosen, which says so where the name typed is another speaker's (joins). The desktop's
- * field takes Enter; a phone's keyboard has its Done, and the Modal its Rename and Cancel.
- */
-@Composable
-fun RenameSpeaker(
-    name: String,
-    joins: (String) -> String?,
-    onRename: (String) -> Unit,
-    onCancel: () -> Unit,
-) {
-    val p = pk
-    var v by remember { mutableStateOf(TextFieldValue(name, TextRange(0, name.length))) }
-    var focused by remember { mutableStateOf(false) }
-    val focus = remember { FocusRequester() }
-    val label = stringResource(R.string.speakers_name)
-    Modal(onCancel) {
-        Column(Modifier.widthIn(max = 400.dp).fillMaxWidth().floating().padding(24.dp)) {
-            Text(
-                stringResource(R.string.speakers_rename_title, name),
-                style = Type.ui,
-                color = p.ink,
-            )
-            BasicTextField(
-                value = v,
-                onValueChange = { v = it },
-                singleLine = true,
-                textStyle = Type.ui.copy(fontWeight = FontWeight.W500, color = p.ink),
-                cursorBrush = SolidColor(p.ink),
-                keyboardOptions =
-                    KeyboardOptions(
-                        capitalization = KeyboardCapitalization.Words,
-                        autoCorrectEnabled = false,
-                        imeAction = ImeAction.Done,
-                    ),
-                keyboardActions = KeyboardActions(onDone = { onRename(v.text) }),
-                modifier =
-                    Modifier.padding(top = 16.dp)
-                        .fillMaxWidth()
-                        .focusRequester(focus)
-                        .onFocusChanged { focused = it.isFocused }
-                        .semantics { contentDescription = label },
-                decorationBox = { field ->
-                    Box(
-                        Modifier.then(
-                                if (focused) Modifier.border(2.dp, p.focus, CornerSm) else Modifier
-                            )
-                            .background(p.sunk, CornerSm)
-                            .heightIn(min = 40.dp)
-                            .padding(horizontal = 10.dp),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        field()
-                    }
-                },
-            )
-            joins(v.text)?.let {
-                Text(
-                    it,
-                    style = Type.small,
-                    color = p.inkMuted,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-            }
-            Row(
-                Modifier.fillMaxWidth().padding(top = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-            ) {
-                PkButton(
-                    stringResource(R.string.ask_cancel),
-                    onCancel,
-                    Modifier.widthIn(min = 80.dp),
-                )
-                PkButton(
-                    stringResource(R.string.speakers_rename_do),
-                    { onRename(v.text) },
-                    Modifier.widthIn(min = 80.dp),
-                    kind = Kind.Primary,
-                )
-            }
-        }
-    }
-    LaunchedEffect(Unit) {
-        withFrameNanos {}
-        runCatching { focus.requestFocus() }
     }
 }
 

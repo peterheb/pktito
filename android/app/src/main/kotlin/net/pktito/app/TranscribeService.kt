@@ -125,6 +125,9 @@ class TranscribeService : Service() {
         // finished transcript's time
         var began = 0L
         var heard = false
+        // kept on the recent list, and with names carried from an earlier transcript of the file
+        var listed = false
+        var carried = false
         var video = 0.0
         var loudness = ByteArray(0)
         // a recording shared or opened with pktito, which Android takes the
@@ -139,6 +142,7 @@ class TranscribeService : Service() {
         // with the switch on and the speaker model here, who said what, heard
         // in the same pass (Speakers)
         val diarizer = if (Speakers.on) Speakers.file(this) else null
+        val voices = Recents.data(this)
         file.use { pfd ->
             val progress =
                 object : Engine.Progress {
@@ -202,11 +206,12 @@ class TranscribeService : Service() {
             val t =
                 if (diarizer == null) {
                     began = SystemClock.elapsedRealtime()
-                    Engine.transcribe(handle, 0L, pfd.fd, name, kept, progress)
+                    Engine.transcribe(handle, 0L, pfd.fd, name, kept, "", progress)
                 } else
                     Speakers.with(this, diarizer) { diar ->
                         began = SystemClock.elapsedRealtime()
-                        Engine.transcribe(handle, diar, pfd.fd, name, kept, progress)
+                        // its speakers' clips cut for Voices.hear, below
+                        Engine.transcribe(handle, diar, pfd.fd, name, kept, voices, progress)
                     }
             val o = JSONObject(t)
             val complete = o.getBoolean("complete")
@@ -238,7 +243,15 @@ class TranscribeService : Service() {
                             .put("fps", video)
                             .put("size", size)
                             .put("modified", modified)
-                    Recents.keep(this, item, t, loudness)
+                    // the names its speakers were given by hand in the transcript of this
+                    // file it takes the place of
+                    Recents.keep(this, item, t, loudness)?.let { c ->
+                        o.put("segments", c.getJSONArray("segments"))
+                        o.put("names", c.getJSONArray("names"))
+                        o.put("stretches", c.getJSONArray("stretches"))
+                        carried = true
+                    }
+                    listed = true
                 } catch (e: Exception) {
                     Log.w(TAG, "keeping $name on the recent list", e)
                 }
@@ -247,13 +260,21 @@ class TranscribeService : Service() {
             // it went: a chunk the retry heard again has its words in it
             // (transcribe.rs, run_growing)
             val final = Transcriber.parse(o.getJSONArray("segments").toString())
+            val given =
+                o.optJSONArray("names")?.let { a -> (0 until a.length()).map { a.getString(it) } }
+                    ?: emptyList()
+            val json = if (carried) o.toString() else t
             Transcriber.post {
                 segments.clear()
                 segments.addAll(final)
-                transcript = t
+                names = given
+                transcript = json
                 stretches = bar
                 step = if (complete) "done" else "stopped"
             }
+            // its speakers heard, and named where recognized, once it is shown: on this
+            // thread, the service's, before the next recording's clips take these ones' place
+            if (listed && bar.isNotEmpty()) Voices.hear(this, id)
         }
     }
 

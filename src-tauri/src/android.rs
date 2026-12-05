@@ -13,6 +13,7 @@
 
 use crate::{
     audio, audiocache, decode, download, editions, format, model, pktito, recent, transcribe, view,
+    voices,
 };
 use jni::errors::ThrowRuntimeExAndDefault;
 use jni::objects::{JByteArray, JClass, JObject, JString, JValue};
@@ -138,8 +139,52 @@ static QUIET: AtomicBool = AtomicBool::new(false);
 /// AppState.download is the window's; None while none runs.
 static DOWNLOAD: Mutex<Option<Arc<download::Job>>> = Mutex::new(None);
 
+/// The speakers' clips of the recording just transcribed, or whose speakers
+/// were just found, cut while its audio was here (voices::cut) and kept
+/// until Engine.hear embeds them, after the transcript is on the screen: the
+/// transcript's id on the recent list once it is known (Engine.keep; a find
+/// knows it), "" until then. One at a time, as transcriptions are (ios.rs,
+/// CUT).
+static CUT: Mutex<Option<(String, voices::Cut)>> = Mutex::new(None);
+
+/// x's speakers cut for Engine.hear, where the build has the model that
+/// recognizes them and recognizing is on in data (the folder of the recent
+/// list; "" from a caller who would not have them heard): otherwise
+/// nothing is kept, as the desktop keeps nothing (main.rs, hear_voices).
+fn stash(data: &str, id: &str, x: &[f32], stretches: &[transcribe::Stretch]) {
+    let mut cut = CUT.lock().unwrap_or_else(|e| e.into_inner());
+    *cut = None;
+    if data.is_empty() || model::EMBEDDER.is_none() || stretches.iter().all(|g| g.speaker == 0) {
+        return;
+    }
+    if voices::load_store(Path::new(data)).is_on() {
+        *cut = Some((id.to_string(), voices::cut(x, stretches)));
+    }
+}
+
 fn throw(env: &mut Env, why: &str) -> jni::errors::Result<()> {
     env.throw_new(jni_str!("java/io/IOException"), JNIString::from(why))
+}
+
+/// A native method of strings that answers in JSON, as the saved speakers'
+/// are: what work makes of args, or its reason thrown.
+fn answer<'a, const N: usize>(
+    mut unowned: EnvUnowned<'a>,
+    args: [&JString<'a>; N],
+    work: impl FnOnce([String; N]) -> Result<serde_json::Value, String>,
+) -> JObject<'a> {
+    unowned
+        .with_env(|env| -> jni::errors::Result<JObject<'a>> {
+            let mut text: [String; N] = std::array::from_fn(|_| String::new());
+            for (t, a) in text.iter_mut().zip(args) {
+                *t = a.try_to_string(env)?;
+            }
+            match work(text) {
+                Ok(v) => Ok(env.new_string(v.to_string())?.into()),
+                Err(why) => throw(env, &why).map(|_| JObject::null()),
+            }
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 /// Engine.load(path): the model at path and a transcriber for it, on one
@@ -291,7 +336,9 @@ pub extern "system" fn Java_net_pktito_app_Engine_npu<'a>(
 /// key and what said so: the app words the key from its own catalog and
 /// keeps the particulars to its log (Engine.problem), as iOS's does
 /// (ios.rs). Stopped (Engine.stop) before or while the recording is read,
-/// it is a transcript of nothing, not complete, with no duration.
+/// it is a transcript of nothing, not complete, with no duration. With
+/// voices, the folder of the recent list, a complete transcript's speakers
+/// are cut for Engine.hear (stash).
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_net_pktito_app_Engine_transcribe<'a>(
     mut unowned: EnvUnowned<'a>,
@@ -301,6 +348,7 @@ pub extern "system" fn Java_net_pktito_app_Engine_transcribe<'a>(
     fd: jint,
     name: JString<'a>,
     kept: JObject<'a>,
+    voices: JString<'a>,
     progress: JObject<'a>,
 ) -> JObject<'a> {
     unowned
@@ -315,6 +363,7 @@ pub extern "system" fn Java_net_pktito_app_Engine_transcribe<'a>(
                     .off_when(|| QUIET.load(Ordering::Relaxed))
             });
             let name = name.try_to_string(env)?;
+            let voices = voices.try_to_string(env)?;
             // stopped while the model loaded, or while the recording is read:
             // nothing of it transcribed
             let nothing = || {
@@ -515,6 +564,10 @@ pub extern "system" fn Java_net_pktito_app_Engine_transcribe<'a>(
                 diarizer,
                 hidden: false,
             };
+            // its speakers' clips, while the audio is here: heard once the
+            // transcript is kept and shown (Engine.keep, Engine.hear)
+            let heard = complete && whole && !t.diarizer.is_empty();
+            stash(if heard { &voices } else { "" }, "", &x, &t.stretches);
             let json = serde_json::to_string(&t).unwrap_or_default();
             Ok(env.new_string(json)?.into())
         })
@@ -587,10 +640,14 @@ pub extern "system" fn Java_net_pktito_app_Engine_format<'a>(
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-/// Engine.diarizer(dir): the diarizer the app offers (model::DIARIZER), as
-/// JSON: its name, licence, file and bytes, what a download that stopped
-/// kept of it, and whether it is in dir, the app's models folder; "" where
-/// this build offers none.
+/// Engine.diarizer(dir): the speaker models the app offers, a set
+/// (model::speaker_set: the diarizer, and where the build has one the model
+/// that recognizes a speaker across recordings), as JSON: the diarizer's
+/// name, licence and file; have, whether the whole set is in dir, the
+/// app's models folder; some, whether part of it is and the rest is to
+/// come (an update of the app added to the set); bytes, the files still to
+/// download together, or the set's once it is all here; kept, what a
+/// download that stopped kept of them. "" where this build offers none.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_net_pktito_app_Engine_diarizer<'a>(
     mut unowned: EnvUnowned<'a>,
@@ -601,14 +658,20 @@ pub extern "system" fn Java_net_pktito_app_Engine_diarizer<'a>(
         .with_env(|env| -> jni::errors::Result<JObject<'a>> {
             let dir = PathBuf::from(dir.try_to_string(env)?);
             let json = model::DIARIZER.map_or_else(String::new, |d| {
-                let w = model::Wanted::diarizer(&dir, &d);
+                let wanted = model::speakers_wanted(&dir);
+                let set = model::speaker_set();
+                let bytes: u64 = match wanted.is_empty() {
+                    true => set.iter().map(|d| d.model.bytes).sum(),
+                    false => wanted.iter().map(|w| w.bytes).sum(),
+                };
                 serde_json::json!({
                     "name": d.name,
                     "license": d.license,
                     "file": d.model.file,
-                    "bytes": d.model.bytes,
-                    "kept": w.partial(),
-                    "have": w.here(),
+                    "bytes": bytes,
+                    "kept": wanted.iter().map(|w| w.partial()).sum::<u64>(),
+                    "have": wanted.is_empty(),
+                    "some": !wanted.is_empty() && wanted.len() < set.len(),
                 })
                 .to_string()
             });
@@ -617,9 +680,9 @@ pub extern "system" fn Java_net_pktito_app_Engine_diarizer<'a>(
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-/// Engine.deleteDiarizer(dir, part): the speaker model's files in dir, the
+/// Engine.deleteDiarizer(dir, part): the speaker models' files in dir, the
 /// models folder, deleted for Manage models (model::delete_diarizer): the
-/// model and what a download of it kept, or with part what the download
+/// models and what a download of them kept, or with part what the download
 /// kept alone. Nothing may have it loaded (Speakers.delete). Throws why it
 /// couldn't.
 #[unsafe(no_mangle)]
@@ -754,11 +817,15 @@ pub extern "system" fn Java_net_pktito_app_Engine_pruneKept<'a>(
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-/// Engine.findSpeakers(diar, fd, name, transcript, kept, progress): who said what
-/// in a finished transcript (a Transcript's JSON), from its recording open
-/// at fd, without transcribing it again (transcribe::find): the transcript
-/// with each segment one speaker's, its speakers' stretches, and no names
-/// yet; progress.done(fraction of the recording heard, the bar so far) a
+/// Engine.findSpeakers(diar, fd, name, transcript, kept, data, id, progress):
+/// who said what in a finished transcript (a Transcript's JSON), from its
+/// recording open at fd, without transcribing it again (transcribe::find):
+/// the transcript with each segment one speaker's and its speakers'
+/// stretches. With data, the folder of the recent list, and id, the
+/// transcript's place on it: the names its speakers were given by hand
+/// before, if they were found before (voices::carry, as the window's find),
+/// the transcript kept there with its speakers, and their clips cut for
+/// Engine.hear (stash). progress.done(fraction of the recording heard, the bar so far) a
 /// whole percent at a time, on this thread, the bar's JSON the stretches
 /// ended since the last ("closed") and those going ("open"), as
 /// transcribe::SoFar has them. A recording that can't be read throws its
@@ -772,12 +839,16 @@ pub extern "system" fn Java_net_pktito_app_Engine_findSpeakers<'a>(
     name: JString<'a>,
     transcript: JString<'a>,
     kept: JObject<'a>,
+    data: JString<'a>,
+    id: JString<'a>,
     progress: JObject<'a>,
 ) -> JObject<'a> {
     unowned
         .with_env(|env| -> jni::errors::Result<JObject<'a>> {
             let d = unsafe { &mut *(diar as *mut DiarLoaded) };
             let kept = kept_as(env, &kept)?;
+            let data = data.try_to_string(env)?;
+            let id = id.try_to_string(env)?;
             let heard_by = d.model.name();
             let name = name.try_to_string(env)?;
             let json = transcript.try_to_string(env)?;
@@ -861,64 +932,87 @@ pub extern "system" fn Java_net_pktito_app_Engine_findSpeakers<'a>(
                     return throw(env, &why.to_string()).map(|_| JObject::null());
                 }
             }
+            let whole = x.ended();
+            let x = x.into_vec();
             // read to its end, kept for finding its speakers or transcribing
             // it again; a cache that can't be written is only slower later
-            if found.is_ok() && x.ended() && !from_cache {
+            if found.is_ok() && whole && !from_cache {
                 if let Some((dir, id, src)) = &kept {
-                    let _ = audiocache::save(dir, id, src, &x.into_vec());
+                    let _ = audiocache::save(dir, id, src, &x);
                 }
             }
-            match found {
-                Ok((segments, stretches)) => {
-                    // named though it found no one: the JSON's "speakers": []
-                    t.diarizer = heard_by;
-                    t.segments = segments;
-                    t.stretches = stretches;
-                    t.names = Vec::new();
-                    let json = serde_json::to_string(&t).unwrap_or_default();
-                    Ok(env.new_string(json)?.into())
+            let (mut segments, mut stretches) = match found {
+                Ok(f) => f,
+                Err(why) => return throw(env, &why).map(|_| JObject::null()),
+            };
+            // the names its speakers had, if they were found before, and the
+            // transcript kept with them here, as the window's find keeps it
+            // (main.rs, speakers_of): kept by keepSpeakers, names that moved
+            // from one number to another would read as given by hand
+            let old = match data.is_empty() {
+                true => None,
+                false => recent::load(Path::new(&data), &id).ok(),
+            };
+            let names = old
+                .as_ref()
+                .map(|old| voices::carry(Path::new(&data), old, &id, &mut segments, &mut stretches))
+                .unwrap_or_default();
+            // named though it found no one: the JSON's "speakers": []
+            t.diarizer = heard_by;
+            t.segments = segments;
+            t.stretches = stretches;
+            t.names = names;
+            // found because they were asked for: shown
+            t.hidden = false;
+            if let Some(mut k) = old {
+                k.segments = t.segments.clone();
+                k.names = t.names.clone();
+                k.stretches = t.stretches.clone();
+                k.diarizer = t.diarizer.clone();
+                k.hidden = false;
+                if let Err(p) = recent::replace(Path::new(&data), &k) {
+                    return throw(env, &p.line()).map(|_| JObject::null());
                 }
-                Err(why) => throw(env, &why).map(|_| JObject::null()),
+                stash(if whole { &data } else { "" }, &id, &x, &t.stretches);
             }
+            let json = serde_json::to_string(&t).unwrap_or_default();
+            Ok(env.new_string(json)?.into())
         })
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 /// Engine.keepSpeakers(data, id, transcript): a kept transcript's speakers
-/// as transcript (a Transcript's JSON) has them now, found or changed on
-/// the screen: its segments, names and stretches in place of the ones it
-/// was kept with, as the window's find_speakers and set_speakers keep them.
+/// as transcript (a Transcript's JSON) has them now, changed on the screen:
+/// its segments, names and stretches in place of the ones it was kept with,
+/// as the window's set_speakers keeps them. A speaker named by hand is saved
+/// as that person, or told to be them, and the people recognized wherever
+/// else they speak (voices::renamed_by_hand): {"changed": the transcripts
+/// whose names that changed, each {recent, names, proposed}}.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_net_pktito_app_Engine_keepSpeakers<'a>(
-    mut unowned: EnvUnowned<'a>,
+    unowned: EnvUnowned<'a>,
     _class: JClass<'a>,
     data: JString<'a>,
     id: JString<'a>,
     transcript: JString<'a>,
-) {
-    unowned
-        .with_env(|env| -> jni::errors::Result<()> {
-            let data = PathBuf::from(data.try_to_string(env)?);
-            let id = id.try_to_string(env)?;
-            let json = transcript.try_to_string(env)?;
-            let t: Transcript = match serde_json::from_str(&json) {
-                Ok(t) => t,
-                Err(e) => return throw(env, &e.to_string()),
-            };
-            let kept = recent::load(&data, &id).and_then(|mut k| {
-                k.segments = t.segments;
-                k.names = t.names;
-                k.stretches = t.stretches;
-                k.diarizer = t.diarizer;
-                k.hidden = t.hidden;
-                recent::replace(&data, &k)
-            });
-            match kept {
-                Ok(()) => Ok(()),
-                Err(p) => throw(env, &p.line()),
-            }
-        })
-        .resolve::<ThrowRuntimeExAndDefault>()
+) -> JObject<'a> {
+    answer(unowned, [&data, &id, &transcript], |[data, id, json]| {
+        let data = PathBuf::from(data);
+        let t: Transcript = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+        let mut k = recent::load(&data, &id).map_err(|p| p.line())?;
+        let (old, new) = (std::mem::take(&mut k.names), t.names.clone());
+        k.segments = t.segments;
+        k.names = t.names;
+        k.stretches = t.stretches;
+        k.diarizer = t.diarizer;
+        k.hidden = t.hidden;
+        recent::replace(&data, &k).map_err(|p| p.line())?;
+        let changed = match old != new && model::EMBEDDER.is_some() {
+            true => voices::renamed_by_hand(&data, &id, &old, &new)?,
+            false => Vec::new(),
+        };
+        Ok(serde_json::json!({ "changed": changed }))
+    })
 }
 
 /// The recent list as recent() gives it.
@@ -954,7 +1048,11 @@ pub extern "system" fn Java_net_pktito_app_Engine_recent<'a>(
 /// top of the recent list, in place of an earlier one of the same file, as
 /// the desktop's window keeps each (main.rs, job): item is recent.rs's
 /// Item, as JSON, transcript what transcribe() gave, and peaks its
-/// loudness. The list after, as recent() gives it.
+/// loudness. The names the file's speakers were given by hand in the
+/// transcript this one takes the place of are this one's (voices::carry, as
+/// the window's job). {"items": the list after, as recent() gives it}, and
+/// where names were carried, the transcript's speakers with them:
+/// {"carried": {segments, names, stretches}}.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_net_pktito_app_Engine_keep<'a>(
     mut unowned: EnvUnowned<'a>,
@@ -976,19 +1074,42 @@ pub extern "system" fn Java_net_pktito_app_Engine_keep<'a>(
                 Ok(p) => p,
                 Err(e) => return throw(env, &e.to_string()).map(|_| JObject::null()),
             };
+            let (mut segments, mut stretches) = (t.segments, t.stretches);
+            let names = match stretches.is_empty() || model::EMBEDDER.is_none() {
+                true => t.names,
+                false => recent::list(&data)
+                    .into_iter()
+                    .find(|i| i.path == item.path && i.id != item.id)
+                    .and_then(|i| recent::load(&data, &i.id).ok())
+                    .map(|old| voices::carry(&data, &old, &item.id, &mut segments, &mut stretches))
+                    .unwrap_or_default(),
+            };
+            let carried = (!names.is_empty()).then(|| {
+                serde_json::json!({ "segments": segments, "names": names, "stretches": stretches })
+            });
+            // the clips cut from it are this transcript's (Engine.hear)
+            if let Some((of, _)) = CUT.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                if of.is_empty() {
+                    *of = item.id.clone();
+                }
+            }
             let t = recent::Transcript {
                 item,
                 peaks,
-                segments: t.segments,
-                names: t.names,
-                stretches: t.stretches,
+                segments,
+                names,
+                stretches,
                 diarizer: t.diarizer,
                 hidden: t.hidden,
             };
             if let Err(why) = recent::add(&data, &t) {
                 return throw(env, &why).map(|_| JObject::null());
             }
-            listed(env, &data)
+            let mut out = serde_json::json!({ "items": recent::list(&data) });
+            if let Some(c) = carried {
+                out["carried"] = c;
+            }
+            Ok(env.new_string(out.to_string())?.into())
         })
         .resolve::<ThrowRuntimeExAndDefault>()
 }
@@ -1033,6 +1154,7 @@ pub extern "system" fn Java_net_pktito_app_Engine_forget<'a>(
             if let Err(why) = recent::remove(&data, &id) {
                 return throw(env, &why).map(|_| JObject::null());
             }
+            voices::prune(&data);
             listed(env, &data)
         })
         .resolve::<ThrowRuntimeExAndDefault>()
@@ -1050,6 +1172,7 @@ pub extern "system" fn Java_net_pktito_app_Engine_clearRecent<'a>(
         .with_env(|env| -> jni::errors::Result<()> {
             let data = PathBuf::from(data.try_to_string(env)?);
             recent::clear(&data);
+            voices::prune(&data);
             Ok(())
         })
         .resolve::<ThrowRuntimeExAndDefault>()
@@ -1327,9 +1450,14 @@ pub extern "system" fn Java_net_pktito_app_Engine_delete<'a>(
 /// names, names (model::Wanted::named), in dir; why not, for one it does
 /// not have.
 fn wanted(dir: &Path, name: &str, files: &str) -> Result<Vec<model::Wanted>, String> {
-    // the diarizer, whose one file is all there is of it
-    if let Some(d) = model::DIARIZER.filter(|d| d.name == name) {
-        return Ok(vec![model::Wanted::diarizer(dir, &d)]);
+    // the speaker models, a set under the diarizer's name: what of it is
+    // not here (model::speakers_wanted)
+    if model::DIARIZER.is_some_and(|d| d.name == name) {
+        let w = model::speakers_wanted(dir);
+        if w.is_empty() {
+            return Err(format!("{name}: no files to download"));
+        }
+        return Ok(w);
     }
     let e = entry(name)?;
     let names: Vec<String> = serde_json::from_str(files).map_err(|err| err.to_string())?;
@@ -1630,4 +1758,210 @@ pub extern "system" fn Java_net_pktito_app_Engine_viewFree<'a>(
             Ok(())
         })
         .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// Engine.hear(data, dir, id): the speakers of transcript id heard, after it
+/// is kept and shown: the clips transcribe() or findSpeakers() cut from its
+/// recording embedded with the model in dir, the models folder, and kept,
+/// and each speaker recognized (voices::hear). {"names", "proposed"} where
+/// that named someone, the transcript's names then and the speakers whose
+/// names were recognized; {} where it named no one, no clips wait for id,
+/// or the model is not here. Seconds, off the main thread.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_net_pktito_app_Engine_hear<'a>(
+    unowned: EnvUnowned<'a>,
+    _class: JClass<'a>,
+    data: JString<'a>,
+    dir: JString<'a>,
+    id: JString<'a>,
+) -> JObject<'a> {
+    answer(unowned, [&data, &dir, &id], |[data, dir, id]| {
+        let (data, dir) = (PathBuf::from(data), PathBuf::from(dir));
+        let cut = {
+            let mut c = CUT.lock().unwrap_or_else(|e| e.into_inner());
+            match c.as_ref().is_some_and(|(of, _)| *of == id) {
+                true => c.take().map(|(_, cut)| cut),
+                false => None,
+            }
+        };
+        let (Some(cut), Some(e)) = (cut, model::EMBEDDER) else {
+            return Ok(serde_json::json!({}));
+        };
+        let path = dir.join(e.model.file);
+        if !path.is_file() {
+            return Ok(serde_json::json!({}));
+        }
+        let model = pktito::Model::load(&path)?;
+        // two threads: a transcript's clips are a few dozen of 4 s
+        let mut embed = pktito::Embed::new(&model, 2)?;
+        let r = voices::hear(&data, &id, cut, &mut embed)?;
+        voices::prune(&data);
+        Ok(match r {
+            Some(r) => serde_json::json!({ "names": r.names, "proposed": r.proposed }),
+            None => serde_json::json!({}),
+        })
+    })
+}
+
+/// Engine.voices(data): Saved speakers (voices.rs): {"offered": whether
+/// this build recognizes speakers across recordings at all, "on": whether
+/// it is turned on, "people": each {id, name, transcripts, voices: [{id,
+/// audio, file}]}, by name}.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_net_pktito_app_Engine_voices<'a>(
+    unowned: EnvUnowned<'a>,
+    _class: JClass<'a>,
+    data: JString<'a>,
+) -> JObject<'a> {
+    answer(unowned, [&data], |[data]| {
+        let (on, people) = voices::list(Path::new(&data));
+        Ok(serde_json::json!({
+            "offered": model::EMBEDDER.is_some(),
+            "on": on,
+            "people": people,
+        }))
+    })
+}
+
+/// What a change to the saved speakers changed of the transcripts' names,
+/// for the one on the screen: {"changed": [{recent, names, proposed}]}.
+fn changed(r: Result<Vec<voices::Renamed>, String>) -> Result<serde_json::Value, String> {
+    Ok(serde_json::json!({ "changed": r? }))
+}
+
+/// Engine.voicesOn(data, on): recognizing speakers turned on or off
+/// (voices::set_on).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_net_pktito_app_Engine_voicesOn<'a>(
+    unowned: EnvUnowned<'a>,
+    _class: JClass<'a>,
+    data: JString<'a>,
+    on: jboolean,
+) -> JObject<'a> {
+    answer(unowned, [&data], |[data]| {
+        changed(voices::set_on(Path::new(&data), on))
+    })
+}
+
+/// Engine.voiceRename(data, person, name): a saved person renamed; to
+/// another person's name, the two made one (voices::rename_person).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_net_pktito_app_Engine_voiceRename<'a>(
+    unowned: EnvUnowned<'a>,
+    _class: JClass<'a>,
+    data: JString<'a>,
+    person: JString<'a>,
+    name: JString<'a>,
+) -> JObject<'a> {
+    answer(unowned, [&data, &person, &name], |[data, person, name]| {
+        changed(voices::rename_person(Path::new(&data), &person, &name))
+    })
+}
+
+/// Engine.voiceForget(data, person): a saved person forgotten
+/// (voices::delete_person).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_net_pktito_app_Engine_voiceForget<'a>(
+    unowned: EnvUnowned<'a>,
+    _class: JClass<'a>,
+    data: JString<'a>,
+    person: JString<'a>,
+) -> JObject<'a> {
+    answer(unowned, [&data, &person], |[data, person]| {
+        changed(voices::delete_person(Path::new(&data), &person))
+    })
+}
+
+/// Engine.voicesDeleteAll(data): every saved voice let go, the people and
+/// each transcript's clips (voices::delete_all). {}.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_net_pktito_app_Engine_voicesDeleteAll<'a>(
+    unowned: EnvUnowned<'a>,
+    _class: JClass<'a>,
+    data: JString<'a>,
+) -> JObject<'a> {
+    answer(unowned, [&data], |[data]| {
+        voices::delete_all(Path::new(&data))?;
+        Ok(serde_json::json!({}))
+    })
+}
+
+/// Engine.voiceRemove(data, person, voice): one voice of a person's several
+/// let go (voices::remove_voice). {}.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_net_pktito_app_Engine_voiceRemove<'a>(
+    unowned: EnvUnowned<'a>,
+    _class: JClass<'a>,
+    data: JString<'a>,
+    person: JString<'a>,
+    voice: JString<'a>,
+) -> JObject<'a> {
+    answer(unowned, [&data, &person, &voice], |[data, person, voice]| {
+        voices::remove_voice(Path::new(&data), &person, &voice)?;
+        Ok(serde_json::json!({}))
+    })
+}
+
+/// An id of this app's making: digits, and so a file name's part.
+fn digits(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Engine.voiceWav(data, voice): a saved voice's clip, a WAV to play:
+/// {"path"}; thrown where it is not there.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_net_pktito_app_Engine_voiceWav<'a>(
+    unowned: EnvUnowned<'a>,
+    _class: JClass<'a>,
+    data: JString<'a>,
+    voice: JString<'a>,
+) -> JObject<'a> {
+    answer(unowned, [&data, &voice], |[data, voice]| {
+        let p = voices::sample_wav(Path::new(&data), &voice);
+        match digits(&voice) && p.is_file() {
+            true => Ok(serde_json::json!({ "path": p })),
+            false => Err("no clip of this voice".into()),
+        }
+    })
+}
+
+/// Engine.heard(data, id): transcript id's speakers as they were heard:
+/// {"speakers": those with a clip to play, "proposed": those whose names
+/// were recognized}.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_net_pktito_app_Engine_heard<'a>(
+    unowned: EnvUnowned<'a>,
+    _class: JClass<'a>,
+    data: JString<'a>,
+    id: JString<'a>,
+) -> JObject<'a> {
+    answer(unowned, [&data, &id], |[data, id]| {
+        if !digits(&id) {
+            return Ok(serde_json::json!({ "speakers": [], "proposed": [] }));
+        }
+        let data = Path::new(&data);
+        Ok(serde_json::json!({
+            "speakers": voices::heard_speakers(data, &id),
+            "proposed": voices::proposed(data, &id),
+        }))
+    })
+}
+
+/// Engine.heardWav(data, id, n): speaker n of transcript id as they were
+/// heard in it, a WAV to play: {"path"}; thrown where there is none.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_net_pktito_app_Engine_heardWav<'a>(
+    unowned: EnvUnowned<'a>,
+    _class: JClass<'a>,
+    data: JString<'a>,
+    id: JString<'a>,
+    n: jint,
+) -> JObject<'a> {
+    answer(unowned, [&data, &id], |[data, id]| {
+        let p = voices::heard_wav(Path::new(&data), &id, n.max(0) as u32);
+        match digits(&id) && p.is_file() {
+            true => Ok(serde_json::json!({ "path": p })),
+            false => Err("no clip of this speaker".into()),
+        }
+    })
 }

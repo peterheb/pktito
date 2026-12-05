@@ -1088,7 +1088,18 @@ fun Work(
                     find::findWho,
                     find.who,
                     Modifier.padding(start = edge, end = edge, top = 8.dp),
+                    spk.recognized,
+                    spk.saved,
                 )
+            // the first time a transcript has a recognized name: what its mark means, once
+            if (review && rows.isNotEmpty() && spk.explain && !makeRoom)
+                spk.saved?.let { saved ->
+                    RecognizedLine(
+                        saved,
+                        spk.gotIt,
+                        Modifier.padding(start = edge, end = edge, top = 8.dp),
+                    )
+                }
             val msg =
                 when {
                     error != null -> error
@@ -1321,7 +1332,14 @@ private fun SpeakersLine(
                                 ) {
                                     var picking by remember { mutableStateOf(false) }
                                     WhoBadge(find, spk.nameOf(find.who), true) { picking = true }
-                                    SpeakersMenu(picking, { picking = false }, spk, find.who)
+                                    // the found speaker's own menu: Rename them…, then the others
+                                    SpeakersMenu(
+                                        picking,
+                                        { picking = false },
+                                        spk,
+                                        find.who,
+                                        of = find.who,
+                                    )
                                 }
                             SpeakersSwitch(find.only, false, onlyState, onOnly, only)
                         }
@@ -1881,17 +1899,26 @@ private fun Sentence(
             pressedStyle = SpanStyle(background = p.tintPress),
         )
     val editable = spk.editable
+    // a recognized name's mark after it, at its speaker's first turn (SpeakersView.marked)
+    val recd = turn != null && name != null && turn.from in spk.marked
+    // the name and its colon, from the text's start
+    val named = name?.let { it.length + 1 } ?: 0
     // the sentence's own text after the name, where one opens it: lead
     // characters on, for the search's marks and the word playing
+    val recdWords = stringResource(R.string.voices_recd)
     val (text, lead) =
-        remember(s, on, p, name, editable) {
+        remember(s, on, p, name, editable, recd, recdWords) {
             var lead = 0
             val t = buildAnnotatedString {
-                if (name != null) lead = speakerName(name, links) { if (editable) who = true }
+                if (name != null)
+                    lead =
+                        speakerName(name, links, recdWords.takeIf { recd }) {
+                            if (editable) who = true
+                        }
                 append(s.text)
                 // a turn of a speaker found: its name, the colon with it
-                if (on != null && on.start < 0 && lead > 1)
-                    addStyle(SpanStyle(color = p.onPlume), 0, lead - 1)
+                if (on != null && on.start < 0 && named > 0)
+                    addStyle(SpanStyle(color = p.onPlume), 0, named)
                 else if (on != null && on.start >= 0 && on.end <= s.text.length)
                     addStyle(SpanStyle(color = p.onPlume), lead + on.start, lead + on.end)
             }
@@ -1921,7 +1948,7 @@ private fun Sentence(
         val l = snapshotFlow { layout }.filterNotNull().first()
         // a turn's name opens the text
         val a = if (on.start < 0) 0 else lead + on.start
-        val b = if (on.start < 0) maxOf(0, lead - 2) else lead + maxOf(on.start, on.end - 1)
+        val b = if (on.start < 0) maxOf(0, named - 1) else lead + maxOf(on.start, on.end - 1)
         val top = l.getLineTop(l.getLineForOffset(a))
         val bottom = l.getLineBottom(l.getLineForOffset(b))
         sight.bringIntoView(Rect(0f, top - pad, l.size.width.toFloat(), bottom + pad))
@@ -1931,6 +1958,7 @@ private fun Sentence(
             text,
             style = Type.transcript,
             color = p.ink,
+            inlineContent = if (recd) sparkInline() else emptyMap(),
             onTextLayout = { layout = it },
             modifier =
                 Modifier.bringIntoViewRequester(sight).drawBehind {
@@ -1948,7 +1976,7 @@ private fun Sentence(
                         mark(
                             l,
                             if (name) 0 else lead + m.value.start,
-                            if (name) lead - 1 else lead + m.value.end,
+                            if (name) named else lead + m.value.end,
                             if (current) p.plume else hl,
                             if (current) p.ink else null,
                         )

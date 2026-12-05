@@ -24,11 +24,12 @@ import org.json.JSONObject
  * the desktop's window has it (ui/app.js, speakers). A segment says its speaker, numbered from 1 by
  * first word as pktito-c numbers them, eight at most, the diarizer's; a change of speaker ends a
  * sentence, so a turn is a speaker's segments in a row. The names are the file's own, speaker n's
- * at n - 1, "" for Speaker n: no voice is remembered between recordings. The start screen's switch
- * (on) alone decides whether a new transcription finds them; the Speakers button on a transcript
- * finds, hides or shows that transcript's alone (Transcriber.hidden), and every format shared or
- * copied has them while they show (Peter, 2026-11-19). The transcript itself is Transcriber's; this
- * changes its speakers and keeps them on the recent list (Engine.keepSpeakers).
+ * at n - 1, "" for Speaker n; a speaker named in another recording is recognized by voice and has
+ * that name here (Voices). The start screen's switch (on) alone decides whether a new transcription
+ * finds them; the Speakers button on a transcript finds, hides or shows that transcript's alone
+ * (Transcriber.hidden), and every format shared or copied has them while they show (Peter,
+ * 2026-11-19). The transcript itself is Transcriber's; this changes its speakers and keeps them on
+ * the recent list (Engine.keepSpeakers).
  */
 object Speakers {
     /** The diarizer's most, and the colors' (the tokens' speaker1 to speaker8). */
@@ -36,7 +37,12 @@ object Speakers {
     private const val TAG = "pktito"
     private const val PREF = "speakers"
 
-    /** The diarizer a build offers (Engine.diarizer): its file's name in the models folder. */
+    /**
+     * The speaker models a build offers, a set (Engine.diarizer): the diarizer's name and its
+     * file's in the models folder; have, the whole set here; some, part of it here and the rest to
+     * come, after an update of the app that added to it; bytes, what is still to download, or the
+     * set's once it is here.
+     */
     class Offer(
         val name: String,
         val license: String,
@@ -44,6 +50,7 @@ object Speakers {
         val bytes: Long,
         val kept: Long,
         val have: Boolean,
+        val some: Boolean = false,
     )
 
     /** The turn starting at segment from: its segments, from through to, its speaker, its times. */
@@ -96,16 +103,26 @@ object Speakers {
     private val main = Handler(Looper.getMainLooper())
     /** One diarizer at work at a time: a transcription's or find's (with). */
     private val working = ReentrantLock()
-    /** The recent list's writes of speakers, in the order they were made. */
-    private val keeper = Executors.newSingleThreadExecutor()
+    /**
+     * The recent list's writes of speakers, in the order they were made, and the saved speakers'
+     * reads and writes among them (Voices).
+     */
+    internal val keeper = Executors.newSingleThreadExecutor()
 
     private fun prefs(context: Context) =
         context.getSharedPreferences("pktito", Context.MODE_PRIVATE)
 
-    /** The switch as it was kept, and the offer as the models folder has it. */
+    /**
+     * The switch as it was kept, and the offer as the models folder has it. The switch is off where
+     * the set is not whole, after an update of the app that added to it: turned on, it asks for
+     * what is missing (Peter, 2026-12-04: "they come as a set"). Not while a download of the set
+     * goes on or has kept a part of it, which was asked for (Downloads.speakers, Offer.kept).
+     */
     fun load(context: Context) {
         on = prefs(context).getBoolean(PREF, false)
         refresh(context)
+        val o = offer
+        if (on && o != null && !o.have && o.kept == 0L && !Downloads.speakers) set(context, false)
     }
 
     fun set(context: Context, value: Boolean) {
@@ -128,6 +145,7 @@ object Speakers {
                             o.getLong("bytes"),
                             o.getLong("kept"),
                             o.getBoolean("have"),
+                            o.optBoolean("some"),
                         )
                     }
             }
@@ -213,6 +231,9 @@ object Speakers {
     fun joinee(res: Resources, segs: List<Seg>, names: List<String>, s: Int, v: String): Int? =
         present(segs).firstOrNull { it != s && nameOf(res, names, it).equals(v.trim(), true) }
 
+    /** Speaker n's name as it was given, "" for none. */
+    fun given(names: List<String>, n: Int): String = names.getOrNull(n - 1)?.trim() ?: ""
+
     /**
      * Turn u given to speaker to, a new one where fresh: what it was before, for Undo; null where
      * it is that speaker's already.
@@ -231,27 +252,83 @@ object Speakers {
     }
 
     /**
-     * Speaker s renamed v: a name of its own, or where v is another speaker's, the two joined, the
-     * other's number with what it was before for Undo. Null where nothing changes.
+     * Speaker s named v by hand, "" taking their name away (app.js, rename): a name of its own, or
+     * where v is another speaker's, the two joined, the other's number with what it was before for
+     * Undo. Null where nothing changes. The name is theirs by hand then, not a recognized one, and
+     * the saved person of that name is told this voice is theirs (keep; voices.rs,
+     * renamed_by_hand): a join names the joined speaker first, which alone would have told no one.
      */
     fun rename(context: Context, s: Int, v: String): Pair<Int?, Before>? {
         val t = Transcriber
         val name = v.trim()
         val res = context.resources
-        if (name.isEmpty() || name == nameOf(res, t.names, s)) return null
-        val other =
-            joinee(res, t.segments, t.names, s, name)
-                ?: return null to edit(context) { names = named(names, s, name) }
+        if (name.isEmpty() && given(t.names, s).isEmpty()) return null
+        val other = if (name.isEmpty()) null else joinee(res, t.segments, t.names, s, name)
+        if (other == null && name == nameOf(res, t.names, s)) return null
+        Voices.named(s)
+        if (other == null) return null to edit(context) { nameAll(s, name) }
         return other to
             edit(context) {
-                val changed = segments.indices.filter { segments[it].speaker == s }
-                for (k in changed) segments[k] = segments[k].by(other)
-                stretches = stretches.map {
-                    if (it.speaker == s) Stretch(it.start, it.end, other) else it
-                }
-                // no row of the reader's to light: the whole transcript's turns
-                if (changed.isNotEmpty()) rejoin(segments, changed.first(), changed.last())
+                names = named(names, s, given(names, other))
+                join(s, other)
             }
+    }
+
+    /**
+     * Speaker s named v, and with them the speakers joined into them: those with no turn left who
+     * had s's name (app.js, nameAll). Told apart again, they would be a saved person's voice under
+     * a name the transcript no longer has.
+     */
+    private fun Transcriber.nameAll(s: Int, v: String) {
+        val old = given(names, s).lowercase()
+        val here = present(segments)
+        val out = named(names, s, v).toMutableList()
+        if (old.isNotEmpty())
+            for (k in out.indices) if (k + 1 !in here && out[k].trim().lowercase() == old)
+                out[k] = v
+        names = out
+    }
+
+    /** Speaker s's turns given to speaker other: the two are one. */
+    private fun Transcriber.join(s: Int, other: Int) {
+        val changed = segments.indices.filter { segments[it].speaker == s }
+        for (k in changed) segments[k] = segments[k].by(other)
+        stretches = stretches.map { if (it.speaker == s) Stretch(it.start, it.end, other) else it }
+        // no row of the reader's to light: the whole transcript's turns
+        if (changed.isNotEmpty()) rejoin(segments, changed.first(), changed.last())
+    }
+
+    /**
+     * Two speakers recognized as one person are one speaker (app.js, joinRecognized; Peter,
+     * 2026-12-04): each speaker of recognized whose name another speaker has joins that one, one
+     * named by hand before one recognized, else the lower number. Kept, with no Undo: the names
+     * came with it.
+     */
+    fun joinRecognized(context: Context, recognized: List<Int>) {
+        val t = Transcriber
+        if (t.transcript == null || t.running) return
+        var any = false
+        for (s in present(t.segments).sorted()) {
+            if (s !in recognized) continue
+            val name = given(t.names, s).lowercase()
+            if (name.isEmpty()) continue
+            val same =
+                present(t.segments).filter { it != s && given(t.names, it).lowercase() == name }
+            val to = same.firstOrNull { it !in recognized } ?: same.filter { it < s }.minOrNull()
+            if (to == null) continue
+            t.join(s, to)
+            any = true
+        }
+        if (any) changed(context)
+    }
+
+    /**
+     * The transcript's names as the saved speakers changed them (Voices.apply), which the recent
+     * list has already: shown, and in the formats, not kept again.
+     */
+    fun show(names: List<String>) {
+        Transcriber.names = names
+        write()
     }
 
     fun undo(context: Context, b: Before) {
@@ -266,8 +343,10 @@ object Speakers {
 
     /**
      * Who said what in the transcript on the screen, one from before the switch: the diarizer over
-     * its recording, which takes seconds, not a transcription again (Engine.findSpeakers), and kept
-     * on the recent list. failed hears why it could not, in the app's words.
+     * its recording, which takes seconds, not a transcription again (Engine.findSpeakers), which
+     * keeps it on the recent list with the names its speakers had by hand, if they were found
+     * before; then they are heard, and named where recognized (Voices). failed hears why it could
+     * not, in the app's words.
      */
     fun find(context: Context, failed: (String) -> Unit) {
         val t = Transcriber
@@ -301,6 +380,8 @@ object Speakers {
                             name,
                             tr,
                             Recents.kept(app, id, uri),
+                            Recents.data(app),
+                            id,
                             object : Engine.Heard {
                                 override fun done(fraction: Double, bar: String) {
                                     val o = JSONObject(bar)
@@ -323,15 +404,19 @@ object Speakers {
                 finding = false
                 growing = emptyList()
                 got.onSuccess { json ->
-                        // the screen's transcript still, not one opened since
+                        // the screen's transcript still, not one opened since: the list has
+                        // what was found either way
                         if (t.id != id || t.transcript != tr) return@onSuccess
                         val o = JSONObject(json)
+                        val names = o.optJSONArray("names")
                         t.segments.clear()
                         t.segments.addAll(Transcriber.parse(o.getJSONArray("segments")))
-                        t.names = emptyList()
+                        t.names =
+                            if (names == null) emptyList()
+                            else (0 until names.length()).map { names.getString(it) }
                         t.stretches = Stretch.parse(o.optJSONArray("stretches"))
+                        t.hidden = false
                         t.transcript = json
-                        keep(app, id, json)
                     }
                     .onFailure { e ->
                         Log.w(TAG, "finding the speakers of $name", e)
@@ -342,6 +427,8 @@ object Speakers {
                         )
                     }
             }
+            // its speakers heard, and named where recognized, after it is shown
+            if (got.isSuccess) Voices.hear(app, id)
         }
     }
 
@@ -397,8 +484,14 @@ object Speakers {
 
     /** The transcript's JSON as its speakers are now, for the formats and the list. */
     private fun changed(context: Context) {
+        val json = write() ?: return
+        keep(context.applicationContext, Transcriber.id, json)
+    }
+
+    /** The transcript's JSON written from its speakers as they are now: what it is then. */
+    private fun write(): String? {
         val t = Transcriber
-        val tr = t.transcript ?: return
+        val tr = t.transcript ?: return null
         val json =
             JSONObject(tr)
                 .put("segments", JSONArray(t.segments.map { it.json() }))
@@ -407,13 +500,18 @@ object Speakers {
                 .put("hidden", t.hidden)
                 .toString()
         t.transcript = json
-        keep(context.applicationContext, t.id, json)
+        return json
     }
 
     private fun keep(app: Context, id: String, json: String) {
         if (id.isEmpty()) return
         keeper.execute {
-            runCatching { Recents.keepSpeakers(app, id, json) }
+            runCatching {
+                // a speaker named by hand is a saved person now, who may be recognized
+                // here too, under another number
+                val changed = Voices.changed(Recents.keepSpeakers(app, id, json))
+                if (changed.isNotEmpty()) main.post { Voices.apply(app, changed) }
+            }
                 .onFailure { Log.w(TAG, "keeping the speakers of $id", it) }
         }
     }

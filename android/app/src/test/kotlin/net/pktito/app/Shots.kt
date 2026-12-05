@@ -65,21 +65,24 @@ import net.pktito.app.ui.Opened
 import net.pktito.app.ui.PktitoTheme
 import net.pktito.app.ui.Ready
 import net.pktito.app.ui.ReadyActions
-import net.pktito.app.ui.RenameSpeaker
+import net.pktito.app.ui.SavedSpeakers
 import net.pktito.app.ui.Setup
 import net.pktito.app.ui.SetupActions
 import net.pktito.app.ui.Side
 import net.pktito.app.ui.Sound
+import net.pktito.app.ui.SpeakerCard
 import net.pktito.app.ui.SpeakersView
 import net.pktito.app.ui.Timebase
 import net.pktito.app.ui.UndoToast
 import net.pktito.app.ui.Work
 import net.pktito.app.ui.WorkActions
 import net.pktito.app.ui.findIn
+import net.pktito.app.ui.firstTurns
 import net.pktito.app.ui.pk
 import net.pktito.app.ui.shownRows
 import net.pktito.app.ui.turnsOf
 import org.json.JSONObject
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -1205,6 +1208,11 @@ class Shots {
         /** with Only matches, the rows shown (shownRows) */
         view: IntArray? = null,
         a: WorkActions = actions,
+        /** the speakers whose names were recognized (Voices), and whether the line says so */
+        recognized: List<Int> = emptyList(),
+        explain: Boolean = false,
+        saved: Boolean = false,
+        rename: (Int) -> Unit = {},
     ) {
         val res = LocalContext.current.resources
         val present = Speakers.present(rows)
@@ -1248,7 +1256,11 @@ class Shots {
                     upto = Double.MAX_VALUE,
                     toggle = {},
                     move = move,
-                    rename = {},
+                    rename = rename,
+                    recognized = { it in recognized },
+                    saved = if (saved || recognized.isNotEmpty()) ({}) else null,
+                    marked = firstTurns(rows, recognized),
+                    explain = explain,
                     times = { u -> "${tb.at(u.start)}–${tb.at(u.end)}" },
                     find = onFind,
                 ),
@@ -1642,11 +1654,11 @@ class Shots {
             Box {
                 talk()
                 who?.let { n ->
-                    RenameSpeaker(
-                        "Speaker $n",
-                        joins = { v ->
-                            if (v.trim().equals("Speaker 2", true)) "Joins Speaker 2" else null
-                        },
+                    SpeakerCard(
+                        n,
+                        "1",
+                        talkRows,
+                        emptyList(),
                         onRename = { who = null },
                         onCancel = { who = null },
                     )
@@ -1696,5 +1708,277 @@ class Shots {
                     safe = true,
                 )
             }
+        }
+
+    // speakers recognized from other recordings (PKT-48; Voices, ui/Saved.kt): the mark after a
+    // recognized name at its first turn and in the names over a wider screen, the line that says
+    // once what it means, the menus, a speaker's card and Saved speakers
+    private val people =
+        listOf(
+            Voices.Person(
+                "1",
+                "Ada Lovelace",
+                12,
+                listOf(
+                    Voices.Voice("11", true, "Kitchen conversation.wav"),
+                    Voices.Voice(
+                        "12",
+                        true,
+                        "Analytical Engine lecture, part 2 of 3, recorded 2026-11-30 (copy).m4a",
+                    ),
+                    Voices.Voice("13", false, ""),
+                ),
+            ),
+            Voices.Person("2", "Ben Okafor", 1, listOf(Voices.Voice("21", true, "Standup.m4a"))),
+            Voices.Person("3", "Bea Arthur", 0, listOf(Voices.Voice("31", false, ""))),
+        )
+    private val many =
+        people +
+            listOf("Grace Hopper", "Hedy Lamarr", "Katherine Johnson", "Margaret Hamilton")
+                .mapIndexed { k, name ->
+                    Voices.Person(
+                        "${k + 4}",
+                        name,
+                        k + 2,
+                        listOf(Voices.Voice("${k + 4}1", true, "")),
+                    )
+                }
+    private val named = listOf("Ada Lovelace", "Ben Okafor")
+
+    @After fun forgetVoices() = Voices.preview()
+
+    @Composable private fun recognized() = talk(named, recognized = listOf(2), explain = true)
+
+    @Test fun voicesRecognized() = shot("voices-recognized", false) { recognized() }
+
+    @Test fun voicesRecognizedDark() = shot("voices-recognized", true) { recognized() }
+
+    @Test
+    fun voicesRecognizedWide() = shot("voices-recognized", false, wide = true) { recognized() }
+
+    @Test
+    fun voicesRecognizedXa() =
+        shot("voices-recognized-360", false, narrow = true, xa = true) { recognized() }
+
+    @Test
+    fun voicesRecognizedLarge() =
+        shot("voices-recognized-large", false, narrow = true, scale = 1.3f) { recognized() }
+
+    // a phone's Speakers menu: Recognized under the name, Saved speakers… after the speakers
+    private val speakersMenu = {
+        compose.onNodeWithText("Speakers").performClick()
+        compose.onNode(isPopup())
+    }
+
+    @Test
+    fun voicesMenu() =
+        shot("voices-menu", false, act = speakersMenu) { talk(named, recognized = listOf(2)) }
+
+    @Test
+    fun voicesMenuDark() =
+        shot("voices-menu", true, act = speakersMenu) { talk(named, recognized = listOf(2)) }
+
+    // the found speaker's own menu, from their name under the search: Rename them…, then the
+    // others (Peter, 2026-12-05)
+    @Test
+    fun voicesFoundMenu() {
+        val (f, h) = found(2)
+        val asked = ArrayList<Int>()
+        shot(
+            "voices-found-menu",
+            false,
+            act = {
+                compose
+                    .onNodeWithContentDescription("Ben Okafor: find another speaker")
+                    .performClick()
+                compose.onNode(isPopup())
+            },
+        ) {
+            talk(named, find = f, hits = h, recognized = listOf(2), rename = { asked += it })
+        }
+        compose.onNodeWithText("Rename Ben Okafor…").performClick()
+        assertEquals(listOf(2), asked)
+    }
+
+    @Composable
+    private fun card(names: List<String>, n: Int, typed: String? = null) {
+        Box {
+            talk(names)
+            SpeakerCard(n, "1", talkRows, names, typed = typed, onRename = {}, onCancel = {})
+        }
+    }
+
+    private val up = { compose.onAllNodes(isDialog()).onLast() }
+
+    // the card: Play where the speaker was heard, the name chosen
+    @Test
+    fun voicesCard() {
+        Voices.preview(people, heard = listOf(1, 2))
+        shot("voices-card", false, act = up) { card(emptyList(), 1) }
+    }
+
+    @Test
+    fun voicesCardDark() {
+        Voices.preview(people, heard = listOf(1, 2))
+        shot("voices-card", true, act = up) { card(emptyList(), 1) }
+    }
+
+    // while typing: the transcript's other named speaker, then the saved people like it
+    @Test
+    fun voicesCardTyping() {
+        Voices.preview(people, heard = listOf(1, 2))
+        shot("voices-card-typing", false, act = up) { card(listOf("", "Ben Okafor"), 1, "be") }
+    }
+
+    @Test
+    fun voicesCardTypingXa() {
+        Voices.preview(people, heard = listOf(1, 2))
+        shot("voices-card-typing-360", false, narrow = true, xa = true, scale = 1.3f, act = up) {
+            card(listOf("", "Ben Okafor"), 1, "be")
+        }
+    }
+
+    // the name typed is another speaker's: the two join
+    @Test
+    fun voicesCardJoins() {
+        Voices.preview(people, heard = listOf(2))
+        shot("voices-card-joins", false, act = up) {
+            card(listOf("", "Ben Okafor"), 1, "Ben Okafor")
+        }
+    }
+
+    @Composable
+    private fun saved(compact: Boolean = true) {
+        Box {
+            talk(named)
+            SavedSpeakers(compact) {}
+        }
+    }
+
+    @Test
+    fun voicesSaved() {
+        Voices.preview(people)
+        shot("voices-saved", false, act = up) { saved() }
+    }
+
+    @Test
+    fun voicesSavedDark() {
+        Voices.preview(people)
+        shot("voices-saved", true, act = up) { saved() }
+    }
+
+    @Test
+    fun voicesSavedNone() {
+        Voices.preview()
+        shot("voices-saved-none", false, act = up) { saved() }
+    }
+
+    // more than a glance: the search, and the list scrolling over the foot
+    @Test
+    fun voicesSavedMany() {
+        Voices.preview(many)
+        shot("voices-saved-many", false, act = up) { saved() }
+    }
+
+    @Test
+    fun voicesSavedWide() {
+        Voices.preview(many)
+        shot("voices-saved", false, wide = true, act = up) { saved(compact = false) }
+    }
+
+    @Test
+    fun voicesSavedXa() {
+        Voices.preview(people, on = false)
+        shot("voices-saved-360", false, narrow = true, xa = true, act = up) { saved() }
+    }
+
+    @Test
+    fun voicesSavedLarge() {
+        Voices.preview(people)
+        shot("voices-saved-large", false, narrow = true, scale = 2f, act = up) { saved() }
+    }
+
+    // a person's row's menu, and their voices
+    @Test
+    fun voicesSavedMore() {
+        Voices.preview(people)
+        shot(
+            "voices-saved-more",
+            false,
+            act = {
+                compose.onNodeWithContentDescription("More for Ada Lovelace").performClick()
+                compose.onNode(isPopup())
+            },
+        ) {
+            saved()
+        }
+    }
+
+    private fun openVoices(more: String = "More for Ada Lovelace", voices: String = "Voices") = {
+        compose.onNodeWithContentDescription(more).performClick()
+        compose.onNodeWithText(voices).performClick()
+        compose.onAllNodes(isDialog()).onLast()
+    }
+
+    @Test
+    fun voicesOf() {
+        Voices.preview(people)
+        shot("voices-of", false, act = openVoices()) { saved() }
+    }
+
+    @Test
+    fun voicesOfXa() {
+        Voices.preview(people)
+        shot(
+            "voices-of-360",
+            false,
+            narrow = true,
+            xa = true,
+            scale = 1.3f,
+            act = openVoices("[Mőřę főř Ada Lovelace ······]", "[Vőįčęș ···]"),
+        ) {
+            saved()
+        }
+    }
+
+    @Test
+    fun voicesOfWide() {
+        Voices.preview(people)
+        shot("voices-of", false, wide = true, act = openVoices()) { saved(compact = false) }
+    }
+
+    // Rename a person to another's name: the two will be one
+    @Test
+    fun voicesMerge() {
+        Voices.preview(people)
+        shot(
+            "voices-merge",
+            false,
+            act = {
+                compose.onNodeWithContentDescription("More for Bea Arthur").performClick()
+                compose.onNodeWithText("Rename").performClick()
+                compose.onAllNodes(isDialog()).onLast()
+            },
+        ) {
+            saved()
+        }
+    }
+
+    // part of the speaker models' set here, after an update of the app that added to it
+    @Test
+    fun manageSpeakersMore() =
+        shot("manage-speakers-more", false, act = manageUp) {
+            manageModels(
+                spk =
+                    Speakers.Offer(
+                        "nemotron-3-diarization",
+                        "OpenMDW-1.1",
+                        "nemotron-3-diarization.pkf",
+                        5_700_000,
+                        0,
+                        have = false,
+                        some = true,
+                    )
+            )
         }
 }
