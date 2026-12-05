@@ -77,15 +77,18 @@ struct RecognizedLine: View {
 }
 
 /// A name's field in a sheet: sunk, 44 tall, the name selected when it
-/// opens, so that typing replaces it (the desktop's field.select()).
+/// opens, so that typing replaces it (the desktop's field.select()). The
+/// selection is the UIKit field's own, made a turn after it begins
+/// editing: TextField's selection binding set with the focus leaves the
+/// caret at the end on a phone (iPhone 16e, iOS 26: typing added to
+/// "Speaker 1").
 private struct NameField: View {
     @Binding var name: String
     let submit: () -> Void
-    @State private var selection: TextSelection?
     @FocusState private var typing: Bool
 
     var body: some View {
-        TextField(L("speakers_name"), text: $name, selection: $selection)
+        TextField(L("speakers_name"), text: $name)
             .font(PkType.ui.font(15))
             .foregroundStyle(Pk.ink)
             .textInputAutocapitalization(.words)
@@ -97,11 +100,20 @@ private struct NameField: View {
             .frame(minHeight: 44)
             .background(Pk.sunk, in: RoundedRectangle(cornerRadius: Radius.radiusUi))
             .accessibilityLabel(L("speakers_name"))
+            .onReceive(
+                NotificationCenter.default.publisher(
+                    for: UITextField.textDidBeginEditingNotification)
+            ) { began in
+                guard let field = began.object as? UITextField else { return }
+                DispatchQueue.main.async {
+                    field.selectedTextRange = field.textRange(
+                        from: field.beginningOfDocument, to: field.endOfDocument)
+                }
+            }
             .task {
                 // once the sheet is up: a field focused as it rises loses the keyboard
                 try? await Task.sleep(for: .milliseconds(350))
                 typing = true
-                selection = TextSelection(range: name.startIndex..<name.endIndex)
             }
     }
 }

@@ -210,11 +210,23 @@ struct Root: View {
         /// where both; -quietAfter S turns the speakers off S seconds into a
         /// run that is finding them. -only turns Only matches on once the search is set, and
         /// -flipOnly S turns it again S seconds on, -flips N that many times,
-        /// S seconds apart. (A default's own -key
+        /// S seconds apart. -awake keeps the screen on for the run, for a
+        /// phone driven from a Mac (a UI test), where a transcription's end
+        /// would let it lock again; -unsee has the line about the recognized
+        /// mark shown again, after a test answered it. (A default's own -key
         /// value, as -times YES, sets it for the run.)
         private func debugArguments() {
             let args = CommandLine.arguments
             let s = AppState.shared
+            if args.contains("-unsee") {
+                UserDefaults.standard.removeObject(forKey: "recognizedSeen")
+            }
+            if args.contains("-awake") {
+                UIApplication.shared.isIdleTimerDisabled = true
+                Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
+                    Task { @MainActor in UIApplication.shared.isIdleTimerDisabled = true }
+                }
+            }
             func value(_ flag: String) -> String? {
                 guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
                 return args[i + 1]
