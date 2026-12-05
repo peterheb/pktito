@@ -205,11 +205,27 @@ struct SpeakerCard: View {
                         } label: {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 if let here = o.here {
-                                    MarkedName(n: here, name: o.name, text: 15)
-                                    Text(L("speakers_same_here"))
-                                        .pk(PkType.small)
-                                        .foregroundStyle(Pk.inkMuted)
-                                        .lineLimit(1)
+                                    // "in this transcript" beside the name
+                                    // where both fit, and under it where
+                                    // they do not (large text, a long
+                                    // language): neither is cut for the other
+                                    ViewThatFits(in: .horizontal) {
+                                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                            MarkedName(n: here, name: o.name, text: 15)
+                                            Text(L("speakers_same_here"))
+                                                .pk(PkType.small)
+                                                .foregroundStyle(Pk.inkMuted)
+                                                .lineLimit(1)
+                                        }
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            MarkedName(n: here, name: o.name, text: 15)
+                                            Text(L("speakers_same_here"))
+                                                .pk(PkType.small)
+                                                .foregroundStyle(Pk.inkMuted)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
+                                        .padding(.vertical, 8)
+                                    }
                                 } else {
                                     Text(o.name)
                                         .font(PkType.ui.font(15))
@@ -300,7 +316,24 @@ struct SavedSpeakers: View {
     @State private var renamed = ""
     @State private var forgetting: Voices.Person?
     @State private var forgettingAll = false
+    /// Half the screen, or all of it where half leaves the people under two
+    /// rows of room below the words over them: by measure (room, listTop),
+    /// once. On an iPhone SE at the largest text the half sheet showed part
+    /// of one row between its words and its foot (the fit check, 2026-12-05).
+    @State private var detent: PresentationDetent = .medium
+    @State private var room: CGFloat = 0
+    @State private var listTop: CGFloat = 0
+    @State private var grew = false
+    @ScaledMetric(relativeTo: .body) private var twoRows: CGFloat = 112
     @Environment(\.horizontalSizeClass) private var size
+
+    private func fit() {
+        guard !grew, detent == .medium, room > 0, listTop > 0, room - listTop < twoRows else {
+            return
+        }
+        grew = true
+        detent = .large
+    }
 
     var body: some View {
         let v = Voices.shared
@@ -317,15 +350,22 @@ struct SavedSpeakers: View {
                 .padding(.horizontal, sheetEdge(size))
                 .padding(.top, 24)
                 .padding(.bottom, 12)
+                .coordinateSpace(name: "saved")
             }
             .scrollBounceBehavior(.basedOnSize)
+            .onGeometryChange(for: CGFloat.self) {
+                $0.size.height
+            } action: {
+                room = $0
+                fit()
+            }
             Line()
             foot(v, people: person == nil)
                 .padding(.horizontal, sheetEdge(size))
                 .padding(.top, 8)
                 .padding(.bottom, 12)
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.medium, .large], selection: $detent)
         .background(Pk.ground)
         .onAppear { v.refresh() }
         .onDisappear { Clips.shared.stop() }
@@ -431,6 +471,12 @@ struct SavedSpeakers: View {
                 Line()
             }
             .padding(.top, 12)
+            .onGeometryChange(for: CGFloat.self) {
+                $0.frame(in: .named("saved")).minY
+            } action: {
+                listTop = $0
+                fit()
+            }
         }
     }
 
@@ -462,18 +508,37 @@ struct SavedSpeakers: View {
         VStack(spacing: 0) {
             ForEach(p.voices) { s in
                 Line()
-                HStack(spacing: 8) {
-                    clip(s, p.name)
-                    Text(s.file.isEmpty ? L("voices_from_gone") : L("voices_from", s.file))
-                        .pk(PkType.ui)
-                        .foregroundStyle(Pk.ink)
-                        .lineLimit(2)
-                        .truncationMode(.middle)
-                    Spacer(minLength: 0)
-                    PkButton(text: L("voices_remove"), minWidth: 80) {
-                        Voices.shared.remove(s, of: p)
+                // Remove beside where the voice is from, on one line; and
+                // under it, at the end, where the two do not fit: the words
+                // whole, a file's name cut in its middle only past two
+                // lines of the sheet's width
+                let from = Text(
+                    s.file.isEmpty ? L("voices_from_gone") : L("voices_from", s.file)
+                )
+                .pk(PkType.ui)
+                .foregroundStyle(Pk.ink)
+                let remove = PkButton(text: L("voices_remove"), minWidth: 80) {
+                    Voices.shared.remove(s, of: p)
+                }
+                .disabled(p.voices.count < 2)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        clip(s, p.name)
+                        from.lineLimit(1)
+                        Spacer(minLength: 0)
+                        remove
                     }
-                    .disabled(p.voices.count < 2)
+                    VStack(alignment: .trailing, spacing: 4) {
+                        HStack(spacing: 8) {
+                            clip(s, p.name)
+                            from
+                                .lineLimit(s.file.isEmpty ? nil : 2)
+                                .truncationMode(.middle)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }
+                        remove
+                    }
                 }
                 .padding(.vertical, 6)
             }

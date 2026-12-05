@@ -2569,8 +2569,12 @@ html:not([data-chrome="win"]) .pk-head > #stop {
 }
 /* and the work's, by its own width, which is the window's in one column */
 @container (max-width: 599px) {
+  /* 8 between the header's buttons, for 10: with the Speakers menu among
+     them, Save as stood 2 px past a 480 window's edge in the pseudo-language
+     (the fit check, 2026-12-05) */
   .pk-head {
     padding: 15px 16px 16px;
+    gap: 8px;
   }
   /* the batch's rows' icons and its count on the 16 px edge, their hover
      reaching 4 px from the window's: they stayed at 24 (the layout audit,
