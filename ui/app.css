@@ -439,6 +439,15 @@ html[data-inactive] .pk-cap:not(:hover) {
 html[data-chrome="win"] .pk-head {
   padding-right: var(--caption);
 }
+/* and under them, its own edge on the right again, where the row's buttons
+   alone do not fit beside them (app.js, placeFind, by measure): 8 px under
+   their 32, as a one-column screen is below. At 480 px English fits beside
+   them exactly; in the pseudo-language Save as lay 60 px under Minimize
+   (the Windows test, 2026-12-05) */
+html[data-chrome="win"][data-head-under] .pk-head {
+  padding-top: 40px;
+  padding-right: 24px;
+}
 @media (max-width: 859px) {
   html[data-chrome="win"] .pk-center {
     padding-top: 40px;
@@ -819,8 +828,8 @@ html[data-chrome="win"] .pk-head {
 /* room inside the scroll for a row's focus ring, 2px out and 2px wide; and
    where a scrollbar takes room from the list (--sb, app.js), the list reaches
    that much further right, so that its rows end with the column, under
-   Clear, and the scrollbar hangs beside them - at most the 16px a narrow
-   window's 20px edge leaves past the ring's 4 */
+   Clear, and the scrollbar hangs beside them - at most 16px; and 12 under
+   600 px wide (below), what the 16px edge there leaves past the ring's 4 */
 .pk-recent ul {
   display: flex;
   flex-direction: column;
@@ -2566,6 +2575,12 @@ html:not([data-chrome="win"]) .pk-head > #stop {
   .pk-about > .pk-back {
     left: 5px;
   }
+  /* the recent list reaches 12 px for its scrollbar, to the window's edge:
+     at 16, with Windows' 15 px scrollbar, it stood 3 px past a 480 window
+     and the screen scrolled sideways (the Windows test, 2026-12-05) */
+  .pk-recent ul {
+    margin-right: calc(-4px - min(var(--sb, 0px), 12px));
+  }
 }
 /* and the work's, by its own width, which is the window's in one column */
 @container (max-width: 599px) {
@@ -2575,6 +2590,9 @@ html:not([data-chrome="win"]) .pk-head > #stop {
   .pk-head {
     padding: 15px 16px 16px;
     gap: 8px;
+  }
+  html[data-chrome="win"][data-head-under] .pk-head {
+    padding-right: 16px;
   }
   /* the batch's rows' icons and its count on the 16 px edge, their hover
      reaching 4 px from the window's: they stayed at 24 (the layout audit,

@@ -2208,14 +2208,34 @@ function placeFind() {
     line = $("spk-line"),
     nameLine = $("head-name"),
     cs = getComputedStyle(head),
-    room =
-      head.clientWidth -
-      parseFloat(cs.paddingLeft) -
-      parseFloat(cs.paddingRight),
     shown = ["back", "spk", "copy", "again", "save-as", "stop"]
       .map($)
       .filter((b) => b.offsetWidth > 0),
     gap = parseFloat(cs.columnGap) || 10,
+    // Windows' caption buttons, at the row's end (app.css, --caption)
+    caption =
+      parseFloat(
+        getComputedStyle(document.documentElement).getPropertyValue(
+          "--caption",
+        ),
+      ) || 0,
+    // the buttons with the name under them: a gap between each two, one more
+    // at the space that pushes them apart, and Back's arrow on the edge
+    alone =
+      shown.reduce((n, b) => n + b.offsetWidth, 0) +
+      gap * shown.length +
+      (parseFloat(getComputedStyle($("back")).marginLeft) || 0);
+  // the row under the caption buttons where its buttons alone do not fit
+  // beside them (app.css, data-head-under)
+  document.documentElement.toggleAttribute(
+    "data-head-under",
+    caption > 0 &&
+      alone > head.clientWidth - parseFloat(cs.paddingLeft) - caption,
+  );
+  const room =
+      head.clientWidth -
+      parseFloat(cs.paddingLeft) -
+      parseFloat(cs.paddingRight),
     // the buttons, and a gap each between them, the name and the space that pushes them apart
     buttons =
       shown.reduce((n, b) => n + b.offsetWidth, 0) + gap * (shown.length + 1),
