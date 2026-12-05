@@ -2571,9 +2571,22 @@ const barsIn = (el) => Math.max(1, Math.floor((el.clientWidth + 1) / BAR));
    whichever is longer, by its median, leaving out stretches more than
    36 dB under the top, which are silence and drew right. A file at one
    level keeps its floor (chapter 1 alone, 10:40, draws as before).
+   The range is that of the part read so far: while a recording is read
+   the slices still to come are 0 (audio.rs, Rising), and left in they
+   were the outline's lowest tenth until nine tenths of it were read, so
+   the floor was 0 and every bar stood near the top, then dropped at the
+   end (a 65-minute episode: 0.94 of the height on average until 90% was
+   read, 0.57 once it all was; by the part read, 0.50 to 0.58 from a tenth
+   on; 2026-12-05). The part read is the outline up to its last slice
+   over 0, its length that share of seconds.
    Kept on the array, which its file keeps. */
-function rangeOf(peaks, seconds) {
-  if (!peaks._range) {
+function rangeOf(all, seconds) {
+  if (!all._range) {
+    let read = all.length;
+    while (read > 0 && !all[read - 1]) read--;
+    if (!read) return (all._range = [0, 255]);
+    const peaks = read < all.length ? all.slice(0, read) : all;
+    seconds = (seconds * read) / all.length;
     const s = Float64Array.from(peaks).sort();
     let lo = s[Math.floor(s.length * 0.1)];
     const hi = s[Math.min(s.length - 1, Math.floor(s.length * 0.995))];
@@ -2588,9 +2601,9 @@ function rangeOf(peaks, seconds) {
       const median = w[w.length >> 1];
       if (median > 64) lo = Math.min(lo, median - 16);
     }
-    peaks._range = [lo, Math.max(hi, lo + 16)];
+    all._range = [lo, Math.max(hi, lo + 16)];
   }
-  return peaks._range;
+  return all._range;
 }
 
 /* Bars across el from the outline (0-255 a slice) of a recording seconds

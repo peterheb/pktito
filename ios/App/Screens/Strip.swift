@@ -281,15 +281,22 @@ struct Waveform: View {
     /// The outline's range as the desktop's (ui/app.js, rangeOf, which says
     /// why): its 10th percentile to its 99.5th, the floor 3 dB under the
     /// quietest stretch of a tenth of it or 5 minutes, by its median, where
-    /// that is lower and not silence (more than 36 dB under the top).
-    @MainActor private static func range(_ peaks: [UInt8]?, _ seconds: Double) -> (Double, Double) {
-        guard let peaks, !peaks.isEmpty else { return (0, 255) }
-        if let last, last.seconds == seconds, last.peaks == peaks { return last.range }
+    /// that is lower and not silence (more than 36 dB under the top). Of
+    /// the part read so far, while a recording is read: the outline up to
+    /// its last slice over 0, the ones still to come being 0, which held
+    /// the floor at 0 and the bars near the top until nine tenths were read
+    /// (Peter's iPhone, 2026-12-05).
+    @MainActor private static func range(_ all: [UInt8]?, _ seconds: Double) -> (Double, Double) {
+        guard let all, !all.isEmpty else { return (0, 255) }
+        if let last, last.seconds == seconds, last.peaks == all { return last.range }
+        guard let end = all.lastIndex(where: { $0 > 0 }) else { return (0, 255) }
+        let peaks = Array(all[...end])
+        let part = seconds * Double(peaks.count) / Double(all.count)
         let s = peaks.sorted()
         var lo = Double(s[Int(Double(s.count) * 0.1)])
         let hi = Double(s[min(s.count - 1, Int(Double(s.count) * 0.995))])
         let n = peaks.count
-        let half = Int(max(Double(n) / 20, seconds > 0 ? 150 * Double(n) / seconds : 0))
+        let half = Int(max(Double(n) / 20, part > 0 ? 150 * Double(n) / part : 0))
         var c = half
         while half > 0 && 2 * half < n && c + half <= n {
             let median = Double(peaks[(c - half)..<(c + half)].sorted()[half])
@@ -297,7 +304,7 @@ struct Waveform: View {
             c += max(1, half / 5)
         }
         let range = (lo, max(hi, lo + 16))
-        last = (peaks, seconds, range)
+        last = (all, seconds, range)
         return range
     }
 }

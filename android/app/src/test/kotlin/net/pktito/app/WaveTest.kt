@@ -29,4 +29,12 @@ class WaveTest {
 
     @Test
     fun aFileAtOneLevelKeepsTheFloor() = assertEquals(113.0 to 160.0, rangeOf(outline(150), 640.0))
+
+    /** A third of it read, the slices to come 0: the range of that third, not a floor of 0. */
+    @Test
+    fun aRecordingBeingReadHasTheRangeOfThePartRead() {
+        val read = outline(150).also { it.fill(0, 800, it.size) }
+        assertEquals(113.0 to 160.0, rangeOf(read, 640.0))
+        assertEquals(0.0 to 255.0, rangeOf(ByteArray(2400), 640.0))
+    }
 }

@@ -804,15 +804,22 @@ private fun Ring(done: Double, side: Dp) {
  * 2026-11-01). So the floor goes 3 dB under the quietest stretch of the file where that is lower:
  * each stretch a tenth of the file or 5 minutes of a recording seconds long, whichever is longer,
  * by its median, leaving out stretches more than 36 dB under the top (64), which are silence and
- * drew right. A file at one level keeps its floor (chapter 1 alone, 10:40, as before).
+ * drew right. A file at one level keeps its floor (chapter 1 alone, 10:40, as before). Of the part
+ * read so far, while a recording is read: the outline up to its last slice over 0, the ones still
+ * to come being 0, which held the floor at 0 and the bars near the top until nine tenths were read
+ * (Peter's iPhone, 2026-12-05).
  */
-internal fun rangeOf(peaks: ByteArray, seconds: Double): Pair<Double, Double> {
+internal fun rangeOf(all: ByteArray, seconds: Double): Pair<Double, Double> {
+    val read = all.indexOfLast { it.toInt() != 0 } + 1
+    if (read == 0) return 0.0 to 255.0
+    val peaks = if (read < all.size) all.copyOf(read) else all
+    val part = seconds * read / all.size
     val v = IntArray(peaks.size) { peaks[it].toInt() and 0xff }
     val s = v.sorted()
     var lo = s[(s.size * 0.1).toInt()].toDouble()
     val hi = s[minOf(s.size - 1, (s.size * 0.995).toInt())].toDouble()
     val n = v.size
-    val half = maxOf(n / 20.0, if (seconds > 0) 150.0 * n / seconds else 0.0).toInt()
+    val half = maxOf(n / 20.0, if (part > 0) 150.0 * n / part else 0.0).toInt()
     var c = half
     while (half > 0 && 2 * half < n && c + half <= n) {
         val median = v.copyOfRange(c - half, c + half).apply { sort() }[half]
