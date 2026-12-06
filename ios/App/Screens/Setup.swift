@@ -163,8 +163,14 @@ private struct Choose: View {
                             Models.shared.use(chosen.name)
                             Transcriber.shared.prepare()
                         } else {
-                            Downloads.shared.start(chosen)
+                            Downloads.shared.start(chosen, speakers: true)
                         }
+                    }
+                    // what else the button downloads, said where it does (the
+                    // desktop's go-note)
+                    if !chosen.have, let o = Speakers.shared.offer, !o.have {
+                        Text(L("setup_then_speakers", mb(o.bytes)))
+                            .pk(PkType.small).foregroundStyle(Pk.inkMuted)
                     }
                     ViewThatFits(in: .horizontal) {
                         HStack {

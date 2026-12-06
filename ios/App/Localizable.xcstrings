@@ -2438,6 +2438,17 @@
         }
       }
     },
+    "setup_then_speakers": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "+ speaker models, %1$@ MB"
+          }
+        }
+      }
+    },
     "setup_title": {
       "extractionState": "manual",
       "localizations": {

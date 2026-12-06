@@ -344,12 +344,17 @@ final class Downloads {
     }
 
     /// o's offer downloaded, or its download gone on with; one waiting to
-    /// try again tries now.
-    func start(_ o: Offer) {
+    /// try again tries now. With speakers, the setup screen's first model:
+    /// the speaker models follow it once it is in use (run), so that the
+    /// Speakers switch does not stop a first transcript for a download of its
+    /// own (Peter on his S25, 2026-12-06). Kept in the defaults, for a
+    /// download that ends after the app was away and came back.
+    func start(_ o: Offer, speakers: Bool? = nil) {
         if running {
             wait?.cancel()
             return
         }
+        if let speakers { UserDefaults.standard.set(speakers, forKey: "downloadThenSpeakers") }
         pausing = false
         UserDefaults.standard.set(o.name, forKey: "downloading")
         UserDefaults.standard.set(false, forKey: "downloadPaused")
@@ -402,6 +407,7 @@ final class Downloads {
         wait?.cancel()
         Downloader.shared.stop()
         forget(name)
+        UserDefaults.standard.removeObject(forKey: "downloadThenSpeakers")
         state = nil
         Models.shared.refresh()
     }
@@ -522,6 +528,13 @@ final class Downloads {
         // Core ML's compile, on the screen, where it says what it is doing
         // (Root, back from the background)
         if UIApplication.shared.applicationState != .background { Transcriber.shared.prepare() }
+        // the setup's first model here: the speaker models next (start), once
+        // this run has let go (work), their progress on the work screen
+        let d = UserDefaults.standard
+        if d.bool(forKey: "downloadThenSpeakers") {
+            d.removeObject(forKey: "downloadThenSpeakers")
+            Task { @MainActor in self.startSpeakers() }
+        }
     }
 
     /// A file's bytes so far, and the download's with them.

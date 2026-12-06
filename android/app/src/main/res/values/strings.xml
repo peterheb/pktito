@@ -257,6 +257,7 @@
     <string name="setup_use">Use %1$s</string>
     <string name="setup_download">Download&#160;· %1$s&#160;MB</string>
     <string name="setup_download_rest">Resume&#160;· %1$s&#160;MB&#160;left</string>
+    <string name="setup_then_speakers">+ speaker models, %1$s&#160;MB</string>
     <string name="download_title">Downloading the %1$s model</string>
     <!-- the speaker models' download notification (Speakers) -->
     <string name="download_title_speakers">Downloading the speaker models</string>

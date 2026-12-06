@@ -112,11 +112,13 @@ fun Setup(
     download: Download?,
     copying: Copy?,
     waiting: Int,
+    /** What the speaker models still take, which the first download brings; 0 with them here. */
+    speakers: Long,
     a: SetupActions,
 ) {
     when {
         copying != null -> Copying(copying, a)
-        download == null -> Choose(offers, model, waiting, a)
+        download == null -> Choose(offers, model, waiting, speakers, a)
         download.step == "failed" -> Failed(download, a)
         else -> Downloading(offers, download, waiting, a)
     }
@@ -218,7 +220,13 @@ private fun Spread(bottom: Boolean = false, content: @Composable () -> Unit) {
  * the way to a model file of one's own.
  */
 @Composable
-private fun Choose(offers: List<Offer>, model: String?, waiting: Int, a: SetupActions) {
+private fun Choose(
+    offers: List<Offer>,
+    model: String?,
+    waiting: Int,
+    speakers: Long,
+    a: SetupActions,
+) {
     val res = LocalResources.current
     val own = ownLanguage()
     var choice by rememberSaveable { mutableStateOf("") }
@@ -265,6 +273,14 @@ private fun Choose(offers: List<Offer>, model: String?, waiting: Int, a: SetupAc
                     large = true,
                     leading = if (chosen.have) Icons.check else Icons.download,
                 )
+                // what else the button downloads, said where it does (the desktop's
+                // go-note): a line of its own, as a file waiting has the row below
+                if (!chosen.have && speakers > 0)
+                    Text(
+                        stringResource(R.string.setup_then_speakers, mb(speakers)),
+                        style = Type.small,
+                        color = pk.inkMuted,
+                    )
                 Spread {
                     LinkButton(stringResource(R.string.models_open_file), a.ownFile)
                     if (waiting > 0)

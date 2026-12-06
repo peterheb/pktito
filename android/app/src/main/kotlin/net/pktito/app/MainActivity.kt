@@ -791,6 +791,7 @@ class MainActivity : ComponentActivity() {
                         Downloads.state,
                         Models.copying,
                         if (waiting != null) 1 else 0,
+                        Speakers.offer?.takeUnless { it.have }?.bytes ?: 0,
                         SetupActions(
                             download = ::download,
                             use = {
@@ -1032,7 +1033,9 @@ class MainActivity : ComponentActivity() {
 
     /** A catalog model's download, its progress in a notification as a transcription's is. */
     private fun download(o: Offer) {
-        Downloads.start(this, o)
+        // the first model brings the speaker models after it (Downloads.start),
+        // as the setup screen says under its button
+        Downloads.start(this, o, speakers = Models.ready == null)
         askToNotify()
     }
 

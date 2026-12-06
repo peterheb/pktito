@@ -325,11 +325,11 @@ class Shots {
                 refused,
             ),
             offer(
-                "parakeet-tdt-0.6b-v3",
+                "parakeet-ultra",
                 "multilingual",
                 languages,
                 "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3#multilingual-asr",
-                647_552_644,
+                647_552_772,
                 35_187_972,
                 714_506_856,
                 both,
@@ -601,7 +601,7 @@ class Shots {
             manageModels(
                 d =
                     Download(
-                        "parakeet-tdt-0.6b-v3",
+                        "parakeet-ultra",
                         "downloading",
                         262_144_000,
                         647_552_644,
@@ -717,13 +717,16 @@ class Shots {
                 "No address associated with hostname\nGET https://models.pktito.net/8bfa6750b83c/parakeet-tdt-0.6b-v2.pkf\nRange: bytes=262144000-",
         )
 
+    /** the speaker models' two files, which the setup's first download brings (models.json) */
+    private val SPEAKER_SET = 100_498_048L + 5_699_456L
+
     @Composable
     private fun setupScreen(
         d: Download? = null,
         copying: Copy? = null,
         waiting: Int = 0,
         npu: Boolean = false,
-    ) = Setup(offers(npu = npu), null, d, copying, waiting, setupActions)
+    ) = Setup(offers(npu = npu), null, d, copying, waiting, SPEAKER_SET, setupActions)
 
     @Test fun setup() = shot("setup", false) { setupScreen() }
 
@@ -738,7 +741,15 @@ class Shots {
     @Test
     fun setupRefused() =
         shot("setup-refused-360", false, narrow = true, xa = true, scale = 1.15f) {
-            Setup(offers(npu = true, refused = true), null, null, null, 0, setupActions)
+            Setup(
+                offers(npu = true, refused = true),
+                null,
+                null,
+                null,
+                0,
+                SPEAKER_SET,
+                setupActions,
+            )
         }
 
     @Test fun setupWindow() = shot("setup", false, window = true) { setupScreen(waiting = 1) }

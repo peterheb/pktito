@@ -136,13 +136,27 @@ object Downloads {
         get() = state?.let { d -> d.name == Speakers.offer?.name } == true
 
     /**
+     * The speaker models after the model downloading, in the job or service that download has: the
+     * setup screen's first model brings them (start, speakers), so that the Speakers switch does
+     * not stop a first transcript for a download of its own (Peter on his S25, 2026-12-06). One job
+     * for the two, as Android gives a download that ends in the background no second one. Kept in
+     * the preferences, for a job Android started again in a new process.
+     */
+    private const val THEN = "downloadThenSpeakers"
+
+    private fun prefs(context: Context) =
+        context.getSharedPreferences("pktito", Context.MODE_PRIVATE)
+
+    /**
      * The files of the model of that name downloaded (Offer.get), or their download gone on with
      * from what it kept: the screen says so at once, from what is here, as app.js's startDownload;
-     * a download that is waiting to try again tries now.
+     * a download that is waiting to try again tries now. With speakers, the speaker models follow
+     * it (THEN).
      */
-    fun start(context: Context, o: Offer) {
+    fun start(context: Context, o: Offer, speakers: Boolean = false) {
         if (running) return Engine.retryDownload()
         val get = o.get ?: return
+        prefs(context).edit().putBoolean(THEN, speakers).apply()
         begin(context, o.name, JSONArray(get.files).toString(), get.kept, get.bytes)
     }
 
@@ -289,6 +303,50 @@ object Downloads {
         faster: Boolean,
         speakers: Boolean,
     ) {
+        val here = fetch(app, name, files, need, faster, speakers)
+        // the setup's: the speaker models next, where the model came whole; one that
+        // stopped keeps what it has, and the switch asks for the rest as before
+        val next = here && !speakers && prefs(app).getBoolean(THEN, false)
+        if (here || speakers) prefs(app).edit().remove(THEN).apply()
+        if (next)
+            Speakers.offer
+                ?.takeUnless { it.have }
+                ?.let { d ->
+                    val set = JSONArray(listOf(d.file)).toString()
+                    // what Cancel deletes the parts of
+                    synchronized(this) { this.files = set }
+                    main.post {
+                        state =
+                            Download(
+                                d.name,
+                                "downloading",
+                                d.kept,
+                                d.bytes,
+                                0.0,
+                                "",
+                                null,
+                                retry = false,
+                                trying = false,
+                            )
+                    }
+                    fetch(app, d.name, set, d.bytes - d.kept, faster = false, speakers = true)
+                }
+        synchronized(this) {
+            worker = null
+            over?.invoke()
+            over = null
+        }
+    }
+
+    /** One model's files downloaded and put in use; whether they all came. */
+    private fun fetch(
+        app: Context,
+        name: String,
+        files: String,
+        need: Long,
+        faster: Boolean,
+        speakers: Boolean,
+    ): Boolean {
         // room for the rest made where Android can make it (Models.room); where
         // it cannot, the download stops when the storage is full, as the
         // desktop's does, keeping what it has to go on from
@@ -359,11 +417,7 @@ object Downloads {
                             )
                     }
         }
-        synchronized(this) {
-            worker = null
-            over?.invoke()
-            over = null
-        }
+        return path.isNotEmpty()
     }
 
     /**
