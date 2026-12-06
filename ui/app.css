@@ -763,6 +763,13 @@ html[data-chrome="win"][data-head-under] .pk-head {
 #ready-model {
   margin-right: -15px;
 }
+/* its focus ring inside its box: 2 px out, as the other buttons', it ended
+   3 px past the edge its padding hangs over, and the side cut its right
+   side off (html[data-side] #ready, overflow: hidden; Peter's screenshot on
+   the 9950X, 2026-12-05) */
+#ready-model:focus-visible {
+  outline-offset: -2px;
+}
 /* the prompt and its button in a drop zone, dashed as the drop over the
    whole window is: it says where a file goes, and gives the screen the
    contrast the empty strip above it once gave, which only looked like a
