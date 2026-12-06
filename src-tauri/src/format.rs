@@ -61,16 +61,21 @@ pub struct Transcript<'a> {
     pub name_lone: bool,
 }
 
+/// What the held voices that took no number are called in a file
+/// (pktito-c's OTHER): one name for what may be several voices.
+const OTHER: &str = "Other";
+
 impl Transcript<'_> {
-    /// The speaker of a segment, where the file shows speakers: none for a
-    /// held voice that took no number ("other", 0), which is no one's, as
-    /// pktito-c writes it (pk_held_others).
+    /// The speaker of a segment, where the file shows speakers: 0 for the
+    /// held voices that took no number (pk_held_others), Other, named at
+    /// their turns as a speaker is and "speaker": 0 in the JSON, as pktito-c
+    /// writes them (its core/cli.c, OTHER).
     fn speaker(&self, s: &Segment) -> Option<u32> {
-        self.names.and(s.speaker).filter(|&n| n > 0)
+        self.names.and(s.speaker)
     }
 
     /// Whether segment i starts a turn, where the file shows speakers: its
-    /// speaker another than the one before, "other" too.
+    /// speaker another than the one before.
     fn turn(&self, i: usize) -> bool {
         let segs = self.segments;
         self.names.is_some()
@@ -92,9 +97,13 @@ impl Transcript<'_> {
         }
     }
 
-    /// Speaker n's name: the one given, else "Speaker n", as pktito-c writes
-    /// it (its core/cli.c, --speakers).
+    /// Speaker n's name: the one given, else "Speaker n", and 0's "Other",
+    /// as pktito-c writes them (its core/cli.c, --speakers). The files' own
+    /// words, the same in every language of the window.
     fn name_of(&self, n: u32) -> String {
+        if n == 0 {
+            return OTHER.to_string();
+        }
         self.names
             .and_then(|names| names.get((n as usize).wrapping_sub(1)))
             .map(|s| s.trim())
@@ -137,7 +146,6 @@ pub fn text_windows(
         "txt" => {
             let mut out = String::new();
             for (i, (s, name)) in segs.iter().zip(&turns).enumerate() {
-                // a turn of "other" too, unnamed
                 if i > 0 && (name.is_some() || t.turn(i)) {
                     out.push('\n');
                 }
@@ -346,11 +354,19 @@ fn json(t: &Transcript, cues: &[Cue], windows: &[Window]) -> String {
         t.segments.iter().filter_map(|s| t.speaker(s)).collect();
     // a diarizer ran: its name and the speakers, none where no one said a
     // word, as pktito-c writes them; neither where the speakers are hidden
-    // (no names)
-    let list: Vec<String> = present
+    // (no names). Other is last, id 0 and "other": true, so that a reader
+    // tells it from a speaker by neither its name nor its place.
+    let mut list: Vec<String> = present
         .iter()
+        .filter(|&&n| n > 0)
         .map(|&n| format!("    {{\"id\": {n}, \"name\": {}}}", j(&t.name_of(n))))
         .collect();
+    if present.contains(&0) {
+        list.push(format!(
+            "    {{\"id\": 0, \"name\": {}, \"other\": true}}",
+            j(OTHER)
+        ));
+    }
     let diarizer = t
         .diarizer
         .map_or(String::new(), |d| format!(",\n  \"diarizer\": {}", j(d)));
@@ -541,6 +557,56 @@ mod tests {
             speaker: Some(speaker),
             ..segment(words)
         }
+    }
+
+    /// A held voice's turn that took no number (speaker 0) is Other's in
+    /// every format: named at its start as a speaker's is, "speaker": 0 in
+    /// the JSON, and last in its speakers with "other": true, whatever the
+    /// order the voices were heard in.
+    #[test]
+    fn other_in_every_format() {
+        let segs = vec![
+            said(0, vec![word("Stay", 0.5, 0.8), word("tuned.", 0.8, 1.3)]),
+            said(1, vec![word("Good", 1.6, 1.9), word("morning.", 1.9, 2.3)]),
+            said(0, vec![word("Yes.", 2.6, 3.0)]),
+        ];
+        let names = vec!["Ada".to_string()];
+        let t = Transcript {
+            name: "talk.wav",
+            duration: 5.0,
+            model: Some("parakeet-tdt-0.6b-v2"),
+            segments: &segs,
+            names: Some(&names),
+            diarizer: Some("Nemotron-3-Diarization"),
+            name_lone: false,
+        };
+        assert_eq!(
+            text(&t, "txt", false).unwrap(),
+            "Other: Stay tuned.\n\nAda: Good morning.\n\nOther: Yes.\n"
+        );
+        assert_eq!(
+            text(&t, "md", false).unwrap(),
+            "# talk.wav\n\n**Other:** Stay tuned.\n\n**Ada:** Good morning.\n\n**Other:** Yes.\n"
+        );
+        let vtt = text(&t, "vtt", false).unwrap();
+        assert!(vtt.contains("\n<v Other>Other: Stay tuned.\n"), "{vtt}");
+        let srt = text(&t, "srt", false).unwrap();
+        assert!(srt.contains("\nOther: Yes.\n"), "{srt}");
+        let json = text(&t, "json", false).unwrap();
+        assert!(
+            json.contains(
+                "\n  \"speakers\": [\n    {\"id\": 1, \"name\": \"Ada\"},\n    {\"id\": 0, \"name\": \"Other\", \"other\": true}\n  ],\n"
+            ),
+            "{json}"
+        );
+        assert!(
+            json.contains("\"speaker\": 0, \"text\": \"Stay tuned.\""),
+            "{json}"
+        );
+        assert!(
+            json.contains("\"speaker\": 0, \"lines\": [\"Other: Yes.\"]}"),
+            "{json}"
+        );
     }
 
     /// Turns, a one-sentence interruption, and a name given to one speaker
