@@ -1605,7 +1605,7 @@ mod tests {
     /// here, the embedder fetched from models.pktito.net and checked.
     /// cargo test --lib the_set_downloads -- --ignored
     #[test]
-    #[ignore = "downloads the embedder (5.7 MB)"]
+    #[ignore = "downloads the embedder (8.5 MB)"]
     fn the_set_downloads() {
         let (Some(d), Some(e)) = (DIARIZER, EMBEDDER) else {
             return;

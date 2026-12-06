@@ -143,6 +143,24 @@ pub fn save(dir: &Path, id: &str, x: &[f32], rate: u32) -> io::Result<PathBuf> {
     Ok(dst)
 }
 
+/// A WAV that save wrote, back as its samples: 16-bit, one channel, its
+/// header save's 44 bytes. None for any other file.
+pub fn load(p: &Path) -> Option<Vec<f32>> {
+    let b = fs::read(p).ok()?;
+    if b.len() < 44 || &b[..4] != b"RIFF" || &b[8..16] != b"WAVEfmt " || &b[36..40] != b"data" {
+        return None;
+    }
+    if b[20..24] != [1, 0, 1, 0] || b[34..36] != [16, 0] {
+        return None;
+    }
+    Some(
+        b[44..]
+            .chunks_exact(2)
+            .map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0)
+            .collect(),
+    )
+}
+
 /// Each WAV in dir of a transcript in `keep` kept as LSC1 in heard
 /// (audiocache), made from src(id), unless it is there already; then the
 /// WAV let go, but those of the ids in `handed`, which the window has and

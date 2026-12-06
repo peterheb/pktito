@@ -30,6 +30,13 @@
 //! another's name (the two are one), and never by a recognized name: a
 //! wrong guess cannot spoil a person.
 //!
+//! An embedding is its model's: ReDimNet2 B4's cosine with B2's of the same
+//! voice says nothing. So each saved voice and each transcript's speaker
+//! keeps the name of the model that made its embeddings (pk_model_name),
+//! only those of one model are compared (recognize), and the first time a
+//! transcript is heard with another model than the store's, every
+//! embedding is made again with it from the clip kept to play (renew).
+//!
 //! All of it is in the app's data folder, which backs up as the
 //! transcripts do: voices/index.json (the people and their voices),
 //! voices/people/<voice>.wav (each voice's clip), voices/heard/
@@ -71,6 +78,18 @@ pub struct Store {
     pub on: Option<bool>,
     #[serde(default)]
     pub people: Vec<Person>,
+    /// The model the store's embeddings were last made again for (renew);
+    /// None in a store no transcript has been heard into since 2026-12-06.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+/// The model of an embedding that does not say: the one the builds before
+/// 2026-12-06 had, none of them released.
+const FIRST_MODEL: &str = "redimnet2-b2-vox2-lm";
+
+fn first_model() -> String {
+    FIRST_MODEL.into()
 }
 
 impl Store {
@@ -99,6 +118,9 @@ pub struct Sample {
     /// speaker's first that is their voice (sample_of), as the tests that
     /// set the rule saved people.
     pub profile: Vec<f32>,
+    /// The model whose embedding profile is.
+    #[serde(default = "first_model")]
+    pub model: String,
     /// The transcript and speaker it was saved from.
     pub from: String,
     pub speaker: u32,
@@ -131,6 +153,7 @@ impl From<PersonFile> for Person {
             voices.push(Sample {
                 id: f.id.clone(),
                 profile: f.profile,
+                model: first_model(),
                 from: f.from,
                 speaker: f.speaker,
                 made: f.made,
@@ -151,6 +174,9 @@ pub struct Voice {
     pub speaker: u32,
     /// Their clean clips' embeddings, in the order heard.
     pub clips: Vec<Vec<f32>>,
+    /// The model whose embeddings clips are.
+    #[serde(default = "first_model")]
+    pub model: String,
     /// Whether a clip to play was kept (heard/<transcript>.<n>.wav).
     pub audio: bool,
     /// The person they were named or recognized as.
@@ -324,6 +350,8 @@ pub fn cut(x: &[f32], stretches: &[Stretch]) -> Cut {
 /// to play; then, where recognizing speakers is on, each one recognized
 /// (settle). The transcript's names as that changed them.
 pub fn hear(data: &Path, id: &str, c: Cut, e: &mut Embed) -> Result<Option<Renamed>, String> {
+    let model = e.model().to_string();
+    renew(data, &model, &mut |x| e.run(x));
     let mut voices = Vec::new();
     for (n, clips, play) in c.speakers {
         let mut emb = Vec::new();
@@ -341,6 +369,7 @@ pub fn hear(data: &Path, id: &str, c: Cut, e: &mut Embed) -> Result<Option<Renam
         voices.push(Voice {
             speaker: n,
             clips: emb,
+            model: model.clone(),
             audio,
             ..Default::default()
         });
@@ -351,6 +380,62 @@ pub fn hear(data: &Path, id: &str, c: Cut, e: &mut Embed) -> Result<Option<Renam
         return Ok(None);
     }
     settle(data, id)
+}
+
+/// Every embedding of another model's made again with `model`'s, embed,
+/// the first time a transcript is heard with it: a saved voice's from its
+/// clip to play, and a transcript's speaker's from theirs, the one clip
+/// where there were several, since the recording is not kept. The clip to
+/// play opens with the 4 s the first embedding was of (cut). A voice with
+/// no clip keeps its old embedding, which nothing is compared with.
+///
+/// The lock is taken a file at a time: a store of a hundred transcripts
+/// is some hundreds of clips, half a minute on a phone, and a rename
+/// meanwhile finds each voice whole, of one model or the other.
+fn renew(data: &Path, model: &str, embed: &mut dyn FnMut(&[f32]) -> Result<Vec<f32>, String>) {
+    if load_store(data).model.as_deref() == Some(model) {
+        return;
+    }
+    let mut again = |wav: PathBuf| {
+        let x = crate::audio::load(&wav)?;
+        embed(&x[..x.len().min(CLIP)]).ok()
+    };
+    let mut ids: Vec<String> = fs::read_dir(root(data).join("heard"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|f| Some(f.file_name().to_str()?.strip_suffix(".json")?.to_string()))
+        .collect();
+    ids.sort();
+    for id in ids {
+        let _g = LOCK.lock().unwrap();
+        let Some(mut h) = load_heard(data, &id) else {
+            continue;
+        };
+        let mut dirty = false;
+        for v in h.voices.iter_mut().filter(|v| v.model != model && v.audio) {
+            if let Some(c) = again(heard_wav(data, &id, v.speaker)) {
+                v.clips = vec![c];
+                v.model = model.to_string();
+                dirty = true;
+            }
+        }
+        if dirty {
+            let _ = save_heard(data, &id, &h);
+        }
+    }
+    let _g = LOCK.lock().unwrap();
+    let mut store = load_store(data);
+    for s in store.people.iter_mut().flat_map(|p| p.voices.iter_mut()) {
+        if s.model != model {
+            if let Some(c) = again(sample_wav(data, &s.id)) {
+                s.profile = c;
+                s.model = model.to_string();
+            }
+        }
+    }
+    store.model = Some(model.to_string());
+    let _ = save_store(data, &store);
 }
 
 /// Transcript id's speakers who are no one yet: each one recognized as a
@@ -554,7 +639,8 @@ fn merge(out: &mut Vec<Renamed>, more: Vec<Renamed>) {
 }
 
 /// The person v is, by pk_voice_name, among those v was not said not to
-/// be: every voice of a person's is a profile of theirs.
+/// be: every voice of a person's is a profile of theirs, where its
+/// embedding is the model's that v's clips are.
 fn recognize(store: &Store, v: &Voice) -> Option<usize> {
     let dim = v.clips.first()?.len();
     let (mut profiles, mut person) = (Vec::new(), Vec::new());
@@ -562,7 +648,11 @@ fn recognize(store: &Store, v: &Voice) -> Option<usize> {
         if v.not.contains(&p.id) {
             continue;
         }
-        for s in p.voices.iter().filter(|s| s.profile.len() == dim) {
+        for s in p
+            .voices
+            .iter()
+            .filter(|s| s.model == v.model && s.profile.len() == dim)
+        {
             profiles.push(s.profile.as_slice());
             person.push(i as i32);
         }
@@ -614,6 +704,7 @@ fn sample_of(data: &Path, store: &Store, from: &str, v: &Voice) -> Sample {
     Sample {
         id,
         profile: v.clips[pktito::voice_first(&v.clips, v.clips[0].len())].clone(),
+        model: v.model.clone(),
         from: from.to_string(),
         speaker: v.speaker,
         made: recent::now(),
@@ -1074,6 +1165,7 @@ pub fn delete_all(data: &Path) -> Result<(), String> {
         &Store {
             on,
             people: Vec::new(),
+            model: None,
         },
     )
 }
@@ -1152,6 +1244,72 @@ mod tests {
             );
         }
         let _ = fs::remove_dir_all(&data);
+    }
+
+    /// A store's embeddings made again by PKTITO_EMBEDDER's model:
+    /// VOICES_DATA, a copy of an app's data folder, which is changed.
+    ///
+    ///     VOICES_DATA=… PKTITO_EMBEDDER=… \
+    ///       cargo test --release --lib voices::tests::renewed -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn renewed() {
+        let get = |k: &str| PathBuf::from(std::env::var_os(k).unwrap_or_else(|| panic!("{k}")));
+        let data = get("VOICES_DATA");
+        let m = pktito::Model::load(&get("PKTITO_EMBEDDER")).unwrap();
+        let mut e = Embed::new(&m, 0).unwrap();
+        let count = |data: &Path, model: &str| {
+            let s = load_store(data);
+            let saved = s.people.iter().flat_map(|p| &p.voices);
+            let heard: Vec<Voice> = fs::read_dir(root(data).join("heard"))
+                .unwrap()
+                .flatten()
+                .filter_map(|f| serde_json::from_slice::<Heard>(&fs::read(f.path()).ok()?).ok())
+                .flat_map(|h| h.voices)
+                .collect();
+            (
+                saved.clone().count(),
+                saved.filter(|v| v.model == model).count(),
+                heard.len(),
+                heard.iter().filter(|v| v.model == model).count(),
+            )
+        };
+        let model = e.model().to_string();
+        println!(
+            "before: {:?} (saved voices, of {model}; speakers heard, of it)",
+            count(&data, &model)
+        );
+        let (t, mut n) = (std::time::Instant::now(), 0);
+        renew(&data, &model, &mut |x| {
+            n += 1;
+            e.run(x)
+        });
+        println!("{n} clips in {:.3} s", t.elapsed().as_secs_f64());
+        println!("after: {:?}", count(&data, &model));
+        let _g = LOCK.lock().unwrap();
+        let s = load_store(&data);
+        for id in recent::list(&data).iter().map(|i| &i.id) {
+            for v in load_heard(&data, id).iter().flat_map(|h| &h.voices) {
+                let was = v
+                    .person
+                    .as_ref()
+                    .and_then(|p| s.people.iter().find(|q| &q.id == p));
+                let now = recognize(
+                    &s,
+                    &Voice {
+                        not: Vec::new(),
+                        ..v.clone()
+                    },
+                )
+                .map(|i| &s.people[i]);
+                println!(
+                    "  {id} speaker {}: {} -> {}",
+                    v.speaker,
+                    was.map_or("no one", |p| &p.name),
+                    now.map_or("no one", |p| &p.name)
+                );
+            }
+        }
     }
 
     /// Two recordings end to end: VOICES_A and VOICES_B, each a path
@@ -1631,6 +1789,73 @@ mod tests {
         delete_all(&data).unwrap();
         assert!(load_store(&data).people.is_empty());
         assert!(!has_heard(&data, "1"));
+        let _ = fs::remove_dir_all(&data);
+    }
+
+    /// Embeddings are their model's. A speaker heard with one model is not
+    /// matched against a voice saved with another, though the numbers are
+    /// the same; and the first transcript heard with a new model makes
+    /// every embedding again from its clip to play, once.
+    #[test]
+    fn another_model() {
+        let data = tmp("model");
+        let old = |n: u32, k: usize, audio: bool| Voice {
+            model: first_model(),
+            audio,
+            ..voice(n, k)
+        };
+        heard(&data, "1", vec![old(1, 0, true), old(2, 1, false)]);
+        rename(&data, "1", &["Ann", "Bob"]);
+        let ann = load_store(&data).people[0].voices[0].clone();
+        assert_eq!(ann.model, FIRST_MODEL);
+        // 6 s to play, as cut keeps, for the speaker and for the person
+        let play = vec![0.25f32; 6 * RATE];
+        let wav = |dir: &str, id: &str| {
+            crate::audio::save(&root(&data).join(dir), id, &play, RATE as u32).unwrap();
+        };
+        wav("heard", "1.1");
+        wav("people", &ann.id);
+
+        // the same numbers from another model are no one's
+        let new = |n: u32, k: usize| Voice {
+            model: "b4".into(),
+            ..voice(n, k)
+        };
+        assert_eq!(recognize(&load_store(&data), &old(1, 0, false)), Some(0));
+        assert_eq!(recognize(&load_store(&data), &new(1, 0)), None);
+
+        // made again: 4 s of each clip, embedded as the new model would
+        let mut calls = Vec::new();
+        let mut embed = |x: &[f32]| {
+            calls.push(x.len());
+            Ok(near(2, 0.9))
+        };
+        renew(&data, "b4", &mut embed);
+        renew(&data, "b4", &mut embed);
+        assert_eq!(calls, vec![CLIP, CLIP], "once each, and not again");
+        let s = load_store(&data);
+        assert_eq!(s.model.as_deref(), Some("b4"));
+        assert_eq!(s.people[0].voices[0].model, "b4");
+        assert_eq!(s.people[0].voices[0].profile, near(2, 0.9));
+        // Bob had no clip to play: his voice is as it was, and compared with nothing
+        assert_eq!(s.people[1].voices[0].model, FIRST_MODEL);
+        let v = voice_of(&data, "1", 1);
+        assert_eq!((v.model.as_str(), v.clips.len()), ("b4", 1));
+        assert_eq!(
+            v.person,
+            Some(s.people[0].id.clone()),
+            "who they are is kept"
+        );
+        assert_eq!(voice_of(&data, "1", 2).clips.len(), 3);
+        assert_eq!(recognize(&s, &new(1, 2)), Some(0));
+        assert_eq!(recognize(&s, &new(1, 1)), None);
+
+        // a file of before the models were named is the first model's
+        let b = fs::read(heard_file(&data, "1")).unwrap();
+        let mut j: serde_json::Value = serde_json::from_slice(&b).unwrap();
+        j["voices"][1].as_object_mut().unwrap().remove("model");
+        fs::write(heard_file(&data, "1"), serde_json::to_vec(&j).unwrap()).unwrap();
+        assert_eq!(voice_of(&data, "1", 2).model, FIRST_MODEL);
         let _ = fs::remove_dir_all(&data);
     }
 

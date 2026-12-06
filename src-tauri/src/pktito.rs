@@ -1442,6 +1442,7 @@ extern "C" {
 pub struct Embed {
     e: *mut RawEmbed,
     dim: usize,
+    model: String,
 }
 
 // One thread at a time uses it, behind the voices' lock.
@@ -1460,7 +1461,14 @@ impl Embed {
         Ok(Embed {
             e,
             dim: dim as usize,
+            model: model.name(),
         })
+    }
+
+    /// The model's name (pk_model_name), which says whose its embeddings
+    /// are: one model's are not comparable with another's.
+    pub fn model(&self) -> &str {
+        &self.model
     }
 
     pub fn dim(&self) -> usize {

@@ -429,9 +429,10 @@ fn ensure_embedder<'a>(slot: &'a mut Option<Embedder>, data: &Path) -> Option<&'
     if slot.as_ref().is_none_or(|e| e.path != path) {
         *slot = None;
         let model = pktito::Model::load(&path).ok()?;
-        // two threads: a transcript's clips are a few dozen 4 s clips,
-        // heard after its transcript is shown
-        let embed = pktito::Embed::new(&model, 2).ok()?;
+        // the library's threads (pk_embed_new: a core of every kind but
+        // the slowest, eight at most): a recording's 64 clips at most are
+        // 1.2 s of an M4 Pro's eight and 2.2 s of two
+        let embed = pktito::Embed::new(&model, 0).ok()?;
         *slot = Some(Embedder { embed, model, path });
     }
     slot.as_mut()
