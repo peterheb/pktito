@@ -189,8 +189,16 @@ final class Speakers {
         return seen
     }
 
-    /// Speaker n's name: the one given, else Speaker n; "other"'s, Another
-    /// voice.
+    /// Whether a numbered speaker is left with turn u given to Other: with
+    /// none, no speakers show.
+    static func leaves(_ segs: [Segment], _ u: Turn) -> Bool {
+        segs.enumerated().contains { k, s in (s.speaker ?? 0) > 0 && (k < u.from || k > u.to) }
+    }
+
+    /// Speaker n's name: the one given, else Speaker n; 0's, Other: the
+    /// voices the held run kept from a number, named at their turns as a
+    /// speaker is and a choice in Who's speaking, but not one voice, so no
+    /// one to find or rename (app.js, slotOf; Peter, 2026-12-06).
     static func nameOf(_ names: [String], _ n: Int) -> String {
         if n == 0 { return L("speakers_other") }
         let given =

@@ -714,6 +714,7 @@ class MainActivity : ComponentActivity() {
                                     { s: Seg -> heardIn(heard, upto, s) }
                                 } else { _ -> null },
                             nameOf = { n -> Speakers.nameOf(resources, t.names, n) },
+                            leaves = { u -> Speakers.leaves(t.segments, u) },
                             bar =
                                 when {
                                     Speakers.finding -> Speakers.growing

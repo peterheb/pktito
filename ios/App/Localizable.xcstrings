@@ -2777,12 +2777,12 @@
     },
     "speakers_other": {
       "extractionState": "manual",
-      "comment": "a voice held out of the speakers' numbers, with no name or color (speakers.other)",
+      "comment": "the voices held out of the speakers' numbers, gray: at their turns and in Who's speaking (speakers.other)",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Another voice"
+            "value": "Other"
           }
         }
       }

@@ -3157,6 +3157,10 @@ html:not([data-chrome="win"]) .pk-head > #stop {
   cursor: pointer;
   text-align: left;
 }
+/* Other's, in the gray of its line: voices with no number, not a person */
+.pk-speaker.is-other {
+  color: var(--ink-muted);
+}
 /* A turn's line (Peter's question of 2026-11-15): each row of a
    speaker's turn carries a 3 px line in the speaker's colour between the
    times and the text, so that a turn reads as a paragraph of its own and

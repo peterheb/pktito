@@ -204,12 +204,22 @@ object Speakers {
         return seen
     }
 
-    /** Speaker n's name: the one given, else Speaker n; "other"'s, Another voice. */
+    /**
+     * Speaker n's name: the one given, else Speaker n; 0's, Other: the voices the held run kept
+     * from a number, named at their turns as a speaker is and a choice in Who's speaking, but not
+     * one voice, so no one to find or rename (app.js, slotOf; Peter, 2026-12-06).
+     */
     fun nameOf(res: Resources, names: List<String>, n: Int): String =
         if (n == 0) res.getString(R.string.speakers_other)
         else
             names.getOrNull(n - 1)?.trim()?.takeIf { it.isNotEmpty() }
                 ?: res.getString(R.string.speakers_default, n)
+
+    /**
+     * Whether a numbered speaker is left with turn u given to Other: with none, no speakers show.
+     */
+    fun leaves(segs: List<Seg>, u: Turn): Boolean =
+        segs.withIndex().any { (k, s) -> (s.speaker ?: 0) > 0 && (k < u.from || k > u.to) }
 
     /** Whether segment i starts a turn. */
     fun turnStarts(segs: List<Seg>, i: Int): Boolean =

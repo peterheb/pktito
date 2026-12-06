@@ -524,9 +524,24 @@ struct WhoItems: View {
                     }
                 }
             }
+            // Other, last: where the turn is theirs, and where giving it to
+            // them leaves a speaker
+            if turn.speaker == 0 || Speakers.leaves(Transcriber.shared.segments, turn) {
+                Toggle(
+                    isOn: Binding(
+                        get: { turn.speaker == 0 },
+                        set: { if $0 { s.moveSpeaker(turn, to: 0, fresh: false) } })
+                ) {
+                    Label {
+                        Text(Speakers.nameOf(names, 0))
+                    } icon: {
+                        Image(uiImage: markImage(0, scheme)).renderingMode(.original)
+                    }
+                }
+            }
         }
         Section {
-            // "other" has no name to give and is no one to find
+            // Other has no name to give and is no one to find
             if turn.speaker > 0 {
                 Button(L("speakers_rename", name)) { s.renaming = turn.speaker }
                 Button(L("speakers_find", name)) { s.finder.findWho(turn.speaker) }

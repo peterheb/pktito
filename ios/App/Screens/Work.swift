@@ -852,13 +852,10 @@ private struct Rows: View {
                                 : -1,
                             marks: mine, at: mine.contains { $0.k == f.at } ? f.at : -1,
                             column: wide ? column : nil, review: review, base: base,
-                            // "other"'s turn opens with no name (PKT-49)
-                            name: turn.flatMap {
-                                $0.speaker > 0 ? Speakers.nameOf(v.names, $0.speaker) : nil
-                            }
-                                ?? (opens
-                                    ? said.flatMap { $0 > 0 ? Speakers.nameOf(v.names, $0) : nil }
-                                    : nil),
+                            // Other's turn opens with its name too, in the gray
+                            // of its line (PKT-49; Speakers.nameOf)
+                            name: turn.map { Speakers.nameOf(v.names, $0.speaker) }
+                                ?? (opens ? said.map { Speakers.nameOf(v.names, $0) } : nil),
                             recognized: starts && marked.contains(i),
                             turn: turn, line: line, gutter: v.gutter,
                             who: v.editable ? Who(present: v.present, names: v.names) : nil,
@@ -1221,8 +1218,8 @@ private struct SegRow: View, Equatable {
             }
         }
         let sentence = Sentence(
-            s: s, word: word, marks: marks, at: at, name: name, recognized: recognized,
-            menu: menu, lit: lit)
+            s: s, word: word, marks: marks, at: at, name: name, other: line?.speaker == 0,
+            recognized: recognized, menu: menu, lit: lit)
         Group {
             if let column {
                 HStack(alignment: .firstTextBaseline, spacing: 46) {
@@ -1316,6 +1313,9 @@ private struct Sentence: View {
     let marks: [Marked]
     let at: Int
     var name: String? = nil
+    /// the name is Other's: in the gray of its line (app.css,
+    /// .pk-speaker.is-other)
+    var other = false
     /// the name was recognized: its mark after it, at the speaker's first
     /// turn alone (at every turn it was 183 marks in one transcript, Peter,
     /// 2026-12-04)
@@ -1434,6 +1434,7 @@ private struct Sentence: View {
     private var lead: Text {
         guard let name else { return Text(verbatim: "") }
         var piece = Text(verbatim: name + ":").font(Sentence.bold)
+        if other { piece = piece.foregroundStyle(Pk.inkMuted) }
         if let m = marks.first(where: { $0.hit.start < 0 }) {
             let current = m.k == at
             piece = piece.customAttribute(Mark(k: m.k, current: current))

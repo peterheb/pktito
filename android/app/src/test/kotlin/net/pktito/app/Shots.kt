@@ -1272,6 +1272,7 @@ class Shots {
                     toggle = {},
                     move = move,
                     rename = rename,
+                    leaves = { u -> Speakers.leaves(rows, u) },
                     recognized = { it in recognized },
                     saved = if (saved || recognized.isNotEmpty()) ({}) else null,
                     marked = firstTurns(rows, recognized),
@@ -1659,6 +1660,34 @@ class Shots {
     @Test fun speakersWhoDark() = shot("speakers-who", true, act = whoDialog) { talk() }
 
     @Test fun speakersWhoWide() = shot("speakers-who", false, wide = true, act = whoMenu) { talk() }
+
+    // a held voice's turn (speaker 0): named Other in the gray of its line, and Other a choice
+    // in Who's speaking, the turn's own
+    private val otherRows = talkRows.mapIndexed { i, s -> if (i in 3..4) s.by(0) else s }
+    private val otherBar = talkBar.map { g ->
+        if (g.start >= talkRows[3].start - 0.5 && g.end <= talkRows[4].end + 0.5)
+            Stretch(g.start, g.end, 0)
+        else g
+    }
+    private val otherDialog = {
+        tapName("Other")
+        compose.onNode(isDialog())
+    }
+
+    @Test
+    fun speakersOther() = shot("speakers-other", false) { talk(rows = otherRows, bar = otherBar) }
+
+    @Test
+    fun speakersOtherWho() =
+        shot("speakers-other-who", false, act = otherDialog) {
+            talk(rows = otherRows, bar = otherBar)
+        }
+
+    @Test
+    fun speakersOtherWhoDark() =
+        shot("speakers-other-who", true, act = otherDialog) {
+            talk(rows = otherRows, bar = otherBar)
+        }
 
     private val renameAsk = { compose.onNode(isDialog()) }
 

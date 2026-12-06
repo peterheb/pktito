@@ -117,6 +117,8 @@ class SpeakersView(
     /** a turn given to a speaker, a new one where fresh */
     val move: (turn: Speakers.Turn, to: Int, fresh: Boolean) -> Unit,
     val rename: (speaker: Int) -> Unit,
+    /** whether a speaker is left with the turn given to Other (Speakers.leaves) */
+    val leaves: (Speakers.Turn) -> Boolean = { false },
     /** the times a turn is shown with in Who's speaking */
     val times: (Speakers.Turn) -> String,
     /** a speaker found, as a search finds a word (Finder.findWho) */
@@ -581,10 +583,15 @@ fun AnnotatedString.Builder.speakerName(
     styles: TextLinkStyles,
     /** a recognized name's mark, by its words for a reader ("Recognized"); null for none */
     recognized: String? = null,
+    /**
+     * Other's gray, the colour of its line (app.css, .pk-speaker.is-other); a speaker's is the
+     * text's
+     */
+    color: Color = Color.Unspecified,
     onClick: () -> Unit,
 ): Int {
     withLink(LinkAnnotation.Clickable("speaker", styles) { onClick() }) {
-        withStyle(SpanStyle(fontWeight = FontWeight.W700)) { append("$name:") }
+        withStyle(SpanStyle(fontWeight = FontWeight.W700, color = color)) { append("$name:") }
     }
     if (recognized != null) {
         // the mark 4 after the colon, as the desktop's (.pk-recd-w)
@@ -690,8 +697,14 @@ private fun Who(turn: Speakers.Turn, spk: SpeakersView, close: () -> Unit) {
         close()
         spk.move(turn, n, false)
     }
+    // Other, last: where the turn is theirs, and where giving it to them leaves a speaker
+    if (turn.speaker == 0 || spk.leaves(turn))
+        Radio(0, spk.nameOf(0), turn.speaker == 0) {
+            close()
+            spk.move(turn, 0, false)
+        }
     MenuLine()
-    // "other" has no name to give and is no one to find
+    // Other has no name to give and is no one to find
     if (turn.speaker > 0) {
         Item(stringResource(R.string.speakers_rename, spk.nameOf(turn.speaker)), null) {
             close()

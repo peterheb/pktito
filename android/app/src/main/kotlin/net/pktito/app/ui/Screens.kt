@@ -1928,8 +1928,9 @@ private fun Sentence(
     var who by remember { mutableStateOf(false) }
     val span = remember(s, word) { if (word < 0) null else wordSpan(s, word) }
     val on = marks?.firstOrNull { it.index == at }?.value
-    // "other"'s turn opens with no name (PKT-49)
-    val name = turn?.takeIf { it.speaker > 0 }?.let { spk.nameOf(it.speaker) }
+    // Other's turn opens with its name too, in the gray of its line (PKT-49; app.js, slotOf)
+    val name = turn?.let { spk.nameOf(it.speaker) }
+    val other = turn?.speaker == 0
     // a touched or hovered name's box, the desktop's (app.css, .pk-speaker:hover)
     val links =
         TextLinkStyles(
@@ -1946,12 +1947,17 @@ private fun Sentence(
     // characters on, for the search's marks and the word playing
     val recdWords = stringResource(R.string.voices_recd)
     val (text, lead) =
-        remember(s, on, p, name, editable, recd, recdWords) {
+        remember(s, on, p, name, other, editable, recd, recdWords) {
             var lead = 0
             val t = buildAnnotatedString {
                 if (name != null)
                     lead =
-                        speakerName(name, links, recdWords.takeIf { recd }) {
+                        speakerName(
+                            name,
+                            links,
+                            recdWords.takeIf { recd },
+                            if (other) p.inkMuted else Color.Unspecified,
+                        ) {
                             if (editable) who = true
                         }
                 append(s.text)

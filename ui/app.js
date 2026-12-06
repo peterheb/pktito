@@ -2335,7 +2335,7 @@ function segHtml(s, i, filling, turn = -1, dot = false, spk = false) {
     `<div class="pk-seg${turn >= 0 && i > 0 ? " pk-turn" : ""}" data-i="${i}" data-t="${s.start}"${line}><div class="pk-seg-times"><button class="pk-seg-t" type="button" tabindex="-1" ` +
     `aria-label="${esc(t("seg.play_from", { time: start }))}"${filling ? "" : ` title="${esc(t("seg.play_here"))}"`}>${start}</button>` +
     (dot ? dotBtn(f, i) : "") +
-    `</div><p>${turn >= 0 && s.speaker !== 0 ? nameBtn(f, turn) : ""}${bodyHtml(s, i)}</p></div>`
+    `</div><p>${turn >= 0 ? nameBtn(f, turn) : ""}${bodyHtml(s, i)}</p></div>`
   );
 }
 
@@ -3714,8 +3714,13 @@ $("find").addEventListener("keydown", (e) => {
    switch shows them, kept for the next file, and every saved format has
    them while it does. */
 const SPEAKERS = 8;
-/* a speaker's colour; 0 is "other", a voice the held run kept from a
-   number (libpktito pk_held_others): gray, no name (PKT-49) */
+/* a speaker's colour; 0 is "Other", the voices the held run kept from a
+   number (libpktito pk_held_others, PKT-49): gray, and named "Other" at
+   their turns as a speaker is (Peter, 2026-12-06: a gray turn with no name
+   read as a glitch). Other is not one voice: no one to find or rename,
+   and never heard for a saved speaker (voices.rs cuts numbered speakers'
+   clips alone, as the diarizer found them, so a turn moved into Other or
+   out of it by hand changes no one's saved voice). */
 const slotOf = (n) => (n > 0 ? ((n - 1) % SPEAKERS) + 1 : 0);
 const markHtml = (n) =>
   `<i class="pk-mark${slotOf(n) > 4 ? " is-sq" : ""}" style="background:var(--speaker-${slotOf(n)})"></i>`;
@@ -3791,7 +3796,7 @@ const nameBtn = (f, i) => {
     name = nameOf(f, n),
     first = isRecd(f, n) && f.segments.findIndex((g) => g.speaker === n) === i;
   return (
-    `<button class="pk-speaker" type="button" data-turn="${i}" aria-haspopup="menu" aria-expanded="false" ` +
+    `<button class="pk-speaker${n === 0 ? " is-other" : ""}" type="button" data-turn="${i}" aria-haspopup="menu" aria-expanded="false" ` +
     `aria-label="${esc(t("speakers.name_label", { name: first ? recdName(f, n) : name }))}"><span data-at data-end>${esc(name)}:</span>${first ? recd(f, n) : ""}</button>`
   );
 };
@@ -4833,7 +4838,12 @@ function openWho(btn) {
       btn.dataset.seg !== undefined
         ? turnAt(f, Number(btn.dataset.seg), true)
         : turnAt(f, Number(btn.dataset.turn)),
-    all = present(f);
+    all = present(f),
+    // Other, last: where the turn is theirs, and where giving it to them
+    // leaves a speaker (with none the transcript shows no speakers)
+    other =
+      u.s === 0 ||
+      f.segments.some((g, k) => g.speaker > 0 && (k < u.from || k > u.to));
   const html =
     `<div class="pk-pop-head">${esc(t("speakers.who"))}</div><div class="pk-pop-sub">${esc(tc(u.start))}–${esc(tc(u.end))}</div>` +
     all
@@ -4842,6 +4852,9 @@ function openWho(btn) {
           `<button class="pk-radio" type="button" role="menuitemradio" aria-checked="${x === u.s}" data-to="${x}"><span class="pk-dot"></span><span class="pk-rn">${markHtml(x)}${esc(nameOf(f, x))}</span></button>`,
       )
       .join("") +
+    (other
+      ? `<button class="pk-radio" type="button" role="menuitemradio" aria-checked="${u.s === 0}" data-to="0"><span class="pk-dot"></span><span class="pk-rn">${markHtml(0)}${esc(nameOf(f, 0))}</span></button>`
+      : "") +
     `<div class="pk-menu-sep" aria-hidden="true"></div>` +
     (u.s === 0
       ? ""
