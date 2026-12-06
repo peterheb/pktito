@@ -527,6 +527,25 @@ html[data-chrome="win"][data-head-under] .pk-head {
   display: flex;
   align-items: center;
   gap: 8px;
+  /* the two on a line each where the side is too narrow for both: at its
+     least, 240, its 203 px hold the switch (94) or "Multilingual model"
+     (145 of its 160 inside), not the two and their gap (247), and the
+     model's button ran 30 px over the side's edge (Peter's 9950X at 150%,
+     2026-12-05; the UI harness at 920 wide) */
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+/* and a model's name longer than the side at its least (en-XA's is 222 px
+   of its 203) ends in an ellipsis, on a line of its own */
+#ready-model {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+#ready-model > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .pk-how .pk-track {
   align-self: center;

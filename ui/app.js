@@ -1281,7 +1281,10 @@ listen("download", async (e) => {
    recent list and leads back to it: a lone file under way, as the batch
    screen shows a file, or a batch as one row. */
 function renderReady() {
-  $("ready-model").innerHTML = `${esc(modelLabel(false))}${ICON.down}`;
+  // its name in a span, which app.css ends in an ellipsis where the side
+  // is narrower than it
+  $("ready-model").innerHTML =
+    `<span>${esc(modelLabel(false))}</span>${ICON.down}`;
   for (const b of [$("choose"), $("side-choose")]) {
     b.innerHTML = `${ICON.plus}${esc(t("ready.choose"))}`;
     b.title = tip(t("ready.choose_tip"), "O");
