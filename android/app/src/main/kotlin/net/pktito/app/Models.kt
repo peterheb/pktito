@@ -147,8 +147,8 @@ object Models {
     /**
      * The model that took a retired one's place in the catalog, by name, while the retired one is
      * in use and it is not here (retire): offered, on the start screen's line and in Manage models
-     * (Better model), and its download, once asked for, Manage models', as an update is, not the
-     * setup screen's (Downloads.faster).
+     * (its row), and its download, once asked for, Manage models', as an update is, not the setup
+     * screen's (Downloads.faster).
      */
     var successor by mutableStateOf<String?>(null)
     /** The retired model in use, which transcribes until its successor is here; Manage's row. */
@@ -362,7 +362,7 @@ object Models {
                 out +=
                     Notice(
                         "better:${o.name}",
-                        res.getString(R.string.upgrade_text, label, mb(o.bytes)),
+                        res.getString(R.string.offers_better, label),
                     )
             if (o.faster > 0)
                 out +=

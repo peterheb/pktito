@@ -250,10 +250,9 @@ private fun Choose(offers: List<Offer>, model: String?, waiting: Int, a: SetupAc
                     chosen.partial > 0 ->
                         stringResource(
                             R.string.setup_download_rest,
-                            label,
                             mb(chosen.bytes - chosen.partial),
                         )
-                    else -> stringResource(R.string.setup_download, label, mb(chosen.bytes))
+                    else -> stringResource(R.string.setup_download, mb(chosen.bytes))
                 }
             // the button and the way to a file of one's own 16 apart, the
             // scale's (.pk-foot-col; it was 14, the layout audit, 2026-11-01)
@@ -267,7 +266,7 @@ private fun Choose(offers: List<Offer>, model: String?, waiting: Int, a: SetupAc
                     leading = if (chosen.have) Icons.check else Icons.download,
                 )
                 Spread {
-                    LinkButton(stringResource(R.string.setup_have_file), a.ownFile)
+                    LinkButton(stringResource(R.string.models_open_file), a.ownFile)
                     if (waiting > 0)
                         Text(
                             pluralStringResource(R.plurals.setup_waiting, waiting, waiting),
@@ -279,12 +278,6 @@ private fun Choose(offers: List<Offer>, model: String?, waiting: Int, a: SetupAc
         },
     )
 }
-
-/**
- * Where a link goes in a sentence formatted around it: a private-use character, which no
- * translation has.
- */
-private const val SLOT = ""
 
 /**
  * A model's card (.pk-choice): its radio, its name, its size or that it is here; under them its
@@ -305,26 +298,18 @@ private fun Card(
     var open by rememberSaveable(o.name) { mutableStateOf(false) }
     val many = o.languages.size > 1
     val about = Models.about(res, o.key)
-    // the sentence with the system's language among the model's, the count
-    // in it where a translation puts it: a slot there, filled with the link
-    val among =
-        if (many && own in o.languages)
-            stringResource(R.string.models_languages_among, SLOT, languageName(own))
-        else SLOT
     // the count as a button that reads as a link, in the card's colour (.pk-linkbtn-sm)
     val count = TextLinkStyles(SpanStyle(textDecoration = TextDecoration.Underline))
     val desc =
-        remember(o.name, about, among, count) {
+        remember(o.name, about, count) {
             buildAnnotatedString {
                 append(o.name)
                 append(DOT)
-                append(among.substringBefore(SLOT))
                 if (many)
                     withLink(LinkAnnotation.Clickable("languages", count) { open = !open }) {
                         append(about)
                     }
                 else append(about)
-                append(among.substringAfter(SLOT, ""))
             }
         }
     Column(
@@ -342,7 +327,7 @@ private fun Card(
     ) {
         val label = Models.label(res, o.key)
         val size =
-            if (o.have) stringResource(R.string.setup_on_device)
+            if (o.have) stringResource(R.string.models_downloaded)
             else stringResource(R.string.setup_size, mb(o.bytes))
         val measurer = rememberTextMeasurer()
         BoxWithConstraints {
@@ -619,7 +604,7 @@ private fun Failed(d: Download, a: SetupActions) {
                     large = true,
                     enabled = !d.trying,
                 )
-                PkButton(stringResource(R.string.download_use_file), a.ownFile, large = true)
+                PkButton(stringResource(R.string.models_open_file), a.ownFile, large = true)
                 PkButton(
                     stringResource(R.string.download_cancel),
                     a.cancel,
@@ -784,7 +769,6 @@ fun ModelButton(
     val p = pk
     val res = LocalResources.current
     var open by remember { mutableStateOf(false) }
-    val lang = ownLanguage()
     val label =
         own
             ?: offers
@@ -812,22 +796,14 @@ fun ModelButton(
             for (o in offers) {
                 val on = own == null && o.name == model
                 val note = buildAnnotatedString {
-                    val about = Models.about(res, o.key)
-                    append(
-                        if (o.languages.size > 1 && lang in o.languages)
-                            res.getString(
-                                R.string.models_languages_among,
-                                about,
-                                languageName(lang),
-                            )
-                        else about
-                    )
+                    append(Models.about(res, o.key))
                     append(DOT)
-                    if (o.have)
+                    // a retired model in use is its successor's row, and is here
+                    if (o.have || (on && o.name == Models.successor))
                         withStyle(SpanStyle(color = p.ok)) {
                             append(res.getString(R.string.models_downloaded))
                         }
-                    else append(res.getString(R.string.models_download_size, mb(o.bytes)))
+                    else append(res.getString(R.string.manage_size, mb(o.bytes)))
                 }
                 Item(
                     Models.label(res, o.key),

@@ -124,7 +124,7 @@ fun Manage(
     a: ManageActions,
     /**
      * A retired model in use (Models.retired), which the catalog's list no longer has: its row,
-     * where its successor's would be, and under it the successor offered, Better model, with
+     * where its successor's would be, and under it the successor offered, by its name, with
      * Download, even after Not now on the start screen's line
      */
     retired: Offer? = null,
@@ -184,7 +184,7 @@ fun Manage(
                             "better:${o.name}",
                             res.getString(R.string.manage_better),
                             AnnotatedString(
-                                res.getString(R.string.upgrade_text, label, mb(o.bytes))
+                                res.getString(R.string.manage_better_text, label, mb(o.bytes))
                             ),
                             0,
                             res.getString(R.string.manage_get),
@@ -267,7 +267,7 @@ fun Manage(
                     val got = d?.got ?: o.partial
                     val ask =
                         res.getString(R.string.manage_ask_part_title) to
-                            res.getString(R.string.manage_ask_part_text, mb(o.taken), label)
+                            res.getString(R.string.manage_ask_part_text, mb(o.taken))
                     add(
                         Kept(
                             "part:${o.name}",
@@ -542,17 +542,10 @@ private fun more(
                 get,
             )
         else -> {
-            val more =
-                Editions.kind(
-                    context,
-                    R.string.manage_faster_text_phone,
-                    R.string.manage_faster_text_tablet,
-                    R.string.manage_faster_text_computer,
-                )
             Kept(
                 key,
                 title,
-                AnnotatedString(res.getString(more, label, mb(bytes))),
+                AnnotatedString(res.getString(R.string.manage_faster_text, label, mb(bytes))),
                 0,
                 res.getString(R.string.manage_get),
                 true,

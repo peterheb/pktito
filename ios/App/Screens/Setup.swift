@@ -8,18 +8,6 @@ private func languageName(_ code: String) -> String {
     Locale(identifier: "en").localizedString(forLanguageCode: code) ?? code
 }
 
-/// A model of several's languages, about, and the system's language where
-/// it is one of them, as the one sentence models_languages_among makes of
-/// them, about where the sentence puts it (ui/app.js, withOwn).
-private func withOwn(_ e: ModelView, _ about: AttributedString) -> AttributedString {
-    guard e.languages.count > 1, e.languages.contains(ownLanguage) else { return about }
-    let mark = "\u{1}"
-    let parts = L("models_languages_among", mark, languageName(ownLanguage)).components(
-        separatedBy: mark)
-    guard parts.count == 2 else { return about }
-    return AttributedString(parts[0]) + about + AttributedString(parts[1])
-}
-
 /// The setup screen (ui/app.js, renderSetup; Android's Setup.kt): choose a
 /// speech model and download it, or use a model file of one's own; a
 /// download under way or paused, one that failed; a model file being copied
@@ -164,8 +152,8 @@ private struct Choose: View {
                     chosen.have
                     ? L("setup_use", name)
                     : chosen.partial > 0
-                        ? L("setup_download_rest", name, mb(chosen.bytes - chosen.partial))
-                        : L("setup_download", name, mb(chosen.bytes))
+                        ? L("setup_download_rest", mb(chosen.bytes - chosen.partial))
+                        : L("setup_download", mb(chosen.bytes))
                 VStack(alignment: .leading, spacing: 16) {
                     PkButton(
                         text: go, kind: .primary, large: true, stretch: true,
@@ -180,12 +168,16 @@ private struct Choose: View {
                     }
                     ViewThatFits(in: .horizontal) {
                         HStack {
-                            LinkButton(text: L("setup_have_file")) { AppState.shared.pick = .model }
+                            LinkButton(text: L("models_open_file")) {
+                                AppState.shared.pick = .model
+                            }
                             Spacer(minLength: 16)
                             waitingLine
                         }
                         VStack(alignment: .leading, spacing: 16) {
-                            LinkButton(text: L("setup_have_file")) { AppState.shared.pick = .model }
+                            LinkButton(text: L("models_open_file")) {
+                                AppState.shared.pick = .model
+                            }
                             waitingLine
                         }
                     }
@@ -216,7 +208,7 @@ private struct Card: View {
 
     var body: some View {
         let many = o.entry.languages.count > 1
-        let size = Text(o.have ? L("setup_on_device") : L("setup_size", mb(o.bytes)))
+        let size = Text(o.have ? L("models_downloaded") : L("setup_size", mb(o.bytes)))
             .font(PkType.stamp.font(13))
             .foregroundStyle(Pk.inkMuted)
             .lineLimit(1)
@@ -292,7 +284,7 @@ private struct Card: View {
             what.link = Card.languages
             what.underlineStyle = .single
         }
-        return AttributedString(o.name + dot) + withOwn(o.entry, what)
+        return AttributedString(o.name + dot) + what
     }
 }
 
@@ -568,7 +560,7 @@ private struct Failed: View {
             Downloads.shared.retry()
         }
         .disabled(d.trying)
-        PkButton(text: L("download_use_file"), large: true) { AppState.shared.pick = .model }
+        PkButton(text: L("models_open_file"), large: true) { AppState.shared.pick = .model }
         PkButton(text: L("download_cancel"), kind: .ghost, large: true) {
             Downloads.shared.cancel()
         }
@@ -656,10 +648,11 @@ struct ModelMenu: View {
                     } else {
                         Text(label(o.key))
                     }
+                    // a retired model in use is its successor's row, and is here
                     Text(
-                        String(withOwn(o.entry, AttributedString(about(o.key))).characters) + dot
-                            + (o.have
-                                ? L("models_downloaded") : L("models_download_size", mb(o.bytes))))
+                        about(o.key) + dot
+                            + (o.have || (on && o.name == m.successor)
+                                ? L("models_downloaded") : L("manage_size", mb(o.bytes))))
                 }
             }
             if let own = m.own {

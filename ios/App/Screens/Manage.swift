@@ -167,7 +167,7 @@ struct Manage: View {
             let dl = d?.name == o.name ? d : nil
             // a retired model in use, which the catalog's list no longer
             // has: its row where its successor's would be, and under it the
-            // successor offered, Better model, with Download, even after Not
+            // successor offered, by its name, with Download, even after Not
             // now on the start screen's line (Android's Manage)
             if let old = m.retiredInUse, old.entry.retired_by == o.name {
                 let inUse = m.own == nil && o.name == m.model
@@ -192,7 +192,7 @@ struct Manage: View {
                     out.append(
                         Kept(
                             id: "better:" + o.name, title: L("manage_better"),
-                            note: L("upgrade_text", name, mb(o.bytes)), bytes: 0,
+                            note: L("manage_better_text", name, mb(o.bytes)), bytes: 0,
                             act: L("manage_get"), ask: nil
                         ) { Downloads.shared.start(o) })
                 }
@@ -234,7 +234,7 @@ struct Manage: View {
                         id: "part:" + o.name, title: name,
                         note: L("manage_paused", mb(got), mb(o.bytes)),
                         bytes: got, act: L("manage_delete"),
-                        ask: (L("manage_ask_part_title"), L("manage_ask_part_text", mb(got), name))
+                        ask: (L("manage_ask_part_title"), L("manage_ask_part_text", mb(got)))
                     ) {
                         if dl != nil {
                             Downloads.shared.cancel()
@@ -366,7 +366,7 @@ struct Manage: View {
         }
         return Kept(
             id: id, title: title,
-            note: L("manage_faster_text_ios", name, deviceKind, mb(bytes)),
+            note: L("manage_faster_text_ios", name, mb(bytes)),
             bytes: 0, act: L("manage_get"), ask: nil, onAct: get)
     }
 }

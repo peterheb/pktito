@@ -435,7 +435,7 @@ function offers() {
   for (const m of st.catalog) {
     const what = { label: labelOf(m), mb: num(mb(m.bytes)) };
     if (m.name === st.upgrade && !m.have && !m.partial)
-      out.push({ key: `better:${m.name}`, text: t("upgrade.text", what) });
+      out.push({ key: `better:${m.name}`, text: t("offers.better", what) });
     if (m.faster)
       out.push({
         key: `faster:${m.name}:${m.faster}`,
@@ -560,19 +560,6 @@ const langNames = (() => {
 })();
 const langName = (c) => (langNames && langNames.of(c)) || c;
 const ownLang = () => (navigator.language || "en").slice(0, 2).toLowerCase();
-/* A model of several's languages, about (HTML: in Setup's card, the link
-   that opens their list), and the system's language where it is one of
-   them, as one sentence a translator can order: whether theirs is there is
-   what most who look want to know */
-const withOwn = (m, about) =>
-  m.languages.length > 1 && m.languages.includes(ownLang())
-    ? esc(
-        t("models.languages_among", {
-          languages: "\u0001",
-          lang: langName(ownLang()),
-        }),
-      ).replace("\u0001", about)
-    : about;
 const langsOf = (m) =>
   m.languages
     .map((c) => ({ c, n: langName(c) }))
@@ -581,13 +568,15 @@ const langsOf = (m) =>
 /* Each model as what it is for and whether it is here: "25 European
    languages", and Downloaded, in green, or its download's size. Its file's
    name is its tooltip, with a model of several's languages. Downloaded has
-   no check of its own: the menu's check is the model in use. */
+   no check of its own: the menu's check is the model in use. A retired
+   model in use is its successor's row (main.rs, status), and is here. */
 function modelMenu(anchor, keys) {
   const items = st.catalog.map((m) => {
     const on = !st.model_file && st.model === m.name;
-    const state = m.have
-      ? `<span class="pk-have">${esc(t("models.downloaded"))}</span>`
-      : esc(t("models.download_size", { mb: mb(m.bytes) }));
+    const state =
+      m.have || (on && m.name === st.upgrade)
+        ? `<span class="pk-have">${esc(t("models.downloaded"))}</span>`
+        : esc(t("manage.size", { mb: mb(m.bytes) }));
     const title =
       m.languages.length > 1
         ? `${m.name}: ${langsOf(m)
@@ -596,7 +585,7 @@ function modelMenu(anchor, keys) {
         : m.name;
     return (
       `<button class="pk-mi" type="button" role="menuitemradio" aria-checked="${on}" data-model="${m.name}" title="${esc(title)}">` +
-      `<span>${esc(labelOf(m))}</span><small class="pk-sub">${withOwn(m, esc(aboutOf(m)))}${DOT}${state}</small>${on ? ICON.check : ""}</button>`
+      `<span>${esc(labelOf(m))}</span><small class="pk-sub">${esc(aboutOf(m))}${DOT}${state}</small>${on ? ICON.check : ""}</button>`
     );
   });
   if (st.model_file) {
@@ -730,7 +719,7 @@ function renderManage() {
     )
       rows.push(
         `<li><div class="pk-kept-text"><span class="pk-ui" id="offer-upgrade">${esc(t("manage.better"))}</span>` +
-          `<small class="pk-small">${esc(t("upgrade.text", { label: labelOf(m), mb: num(mb(m.bytes)) }))}</small></div>` +
+          `<small class="pk-small">${esc(t("manage.better_text", { label: labelOf(m), mb: num(mb(m.bytes)) }))}</small></div>` +
           `<button class="pk-btn" type="button" data-upgrade="1" aria-describedby="offer-upgrade">${esc(t("manage.get"))}</button></li>`,
       );
   }
@@ -885,7 +874,7 @@ async function deleteKept(b) {
   const yes = part
     ? await ask(
         t("manage.ask_part_title"),
-        t("manage.ask_part_text", { mb: frees, label: labelOf(m) }),
+        t("manage.ask_part_text", { mb: frees }),
         t("manage.delete"),
         b,
       )
@@ -1072,10 +1061,7 @@ function chooseHtml() {
       const many = m.languages.length > 1;
       const about = !many
         ? esc(aboutOf(m))
-        : withOwn(
-            m,
-            `<button class="pk-linkbtn pk-linkbtn-sm" type="button" data-langs aria-expanded="false">${esc(aboutOf(m))}</button>`,
-          );
+        : `<button class="pk-linkbtn pk-linkbtn-sm" type="button" data-langs aria-expanded="false">${esc(aboutOf(m))}</button>`;
       const list = !many
         ? ""
         : `<div class="pk-langs-box" hidden>` +
@@ -1094,7 +1080,7 @@ function chooseHtml() {
           "</div>";
       return (
         `<label class="pk-choice"><input type="radio" name="model" value="${m.name}"${m.name === choice ? " checked" : ""}>` +
-        `<span class="pk-name">${esc(labelOf(m))}</span><span class="pk-stamp">${esc(m.have ? t("setup.on_computer") : t("setup.size", { mb: mb(m.bytes) }))}</span>` +
+        `<span class="pk-name">${esc(labelOf(m))}</span><span class="pk-stamp">${esc(m.have ? t("models.downloaded") : t("setup.size", { mb: mb(m.bytes) }))}</span>` +
         `<span class="pk-desc">${esc(m.name)}${DOT}${about}</span>${list}</label>`
       );
     })
@@ -1105,7 +1091,7 @@ function chooseHtml() {
     <div class="pk-foot-col">
       <button class="pk-btn pk-btn-primary pk-btn-lg pk-wide" id="go" type="button"></button>
       <div class="pk-spread">
-        <button class="pk-linkbtn" id="have-file" type="button">${esc(t("setup.have_file"))}</button>
+        <button class="pk-linkbtn" id="have-file" type="button">${esc(t("models.open_file"))}</button>
         <span class="pk-small" id="go-note"></span>
       </div>
     </div>`;
@@ -1118,11 +1104,8 @@ function updateChoose() {
   const go = m.have
     ? t("setup.use", { label: labelOf(m) })
     : m.partial
-      ? t("setup.download_rest", {
-          label: labelOf(m),
-          mb: mb(m.bytes - m.partial),
-        })
-      : t("setup.download", { label: labelOf(m), mb: mb(m.bytes) });
+      ? t("setup.download_rest", { mb: mb(m.bytes - m.partial) })
+      : t("setup.download", { mb: mb(m.bytes) });
   $("go").innerHTML = `${m.have ? ICON.check : ICON.download}${esc(go)}`;
   const w = waiting();
   $("go-note").textContent = w
@@ -1182,7 +1165,7 @@ function failedHtml() {
     ${detail ? `<details class="pk-details"><summary class="pk-ui">${ICON.down}${esc(t("download.details"))}</summary><p class="pk-stamp">${esc(detail)}</p></details>` : ""}
     <div class="pk-foot-row">
       <button class="pk-btn pk-btn-primary pk-btn-lg" id="dl-retry" type="button">${esc(t("download.try_again"))}</button>
-      <button class="pk-btn pk-btn-lg" id="dl-file" type="button">${esc(t("download.use_file"))}</button>
+      <button class="pk-btn pk-btn-lg" id="dl-file" type="button">${esc(t("models.open_file"))}</button>
       <button class="pk-btn pk-btn-ghost pk-btn-lg" id="dl-cancel" type="button">${esc(t("download.cancel"))}</button>
     </div>`;
 }
@@ -1230,15 +1213,11 @@ function updateDownload() {
    Engine or NPU (main.rs, ready): said, and a transcription waiting on it
    says so in place of loading */
 let preparing = false;
-const preparingKey = () =>
-  isMac()
-    ? "model.preparing_mac"
-    : isWin()
-      ? "model.preparing_pc"
-      : "model.preparing";
 listen("preparing", (e) => {
   preparing = !!e.payload;
-  toast(t(preparing ? preparingKey() : "model.prepared"), { going: preparing });
+  toast(t(preparing ? "model.preparing" : "model.prepared"), {
+    going: preparing,
+  });
   const f = current();
   if (f) renderWork();
 });

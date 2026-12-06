@@ -720,17 +720,6 @@
         }
       }
     },
-    "download_use_file": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Use a model file…"
-          }
-        }
-      }
-    },
     "find_close": {
       "extractionState": "manual",
       "localizations": {
@@ -966,7 +955,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This frees %1$@ MB. It's the only model here, so you'll choose a model again before transcribing. The file you opened is not affected."
+            "value": "Frees %1$@ MB. It's your only model. Your original file stays."
           }
         }
       }
@@ -977,7 +966,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This frees %1$@ MB, and pktito switches to the %2$@ model. The file you opened is not affected."
+            "value": "Frees %1$@ MB. pktito will use the %2$@ model. Your original file stays."
           }
         }
       }
@@ -999,7 +988,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This frees %1$@ MB. Downloading the %2$@ model again starts over."
+            "value": "Frees %1$@ MB. The download starts over."
           }
         }
       }
@@ -1021,7 +1010,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This frees %1$@ MB. Downloading the speaker models again starts over."
+            "value": "Frees %1$@ MB. The download starts over."
           }
         }
       }
@@ -1032,7 +1021,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This frees %1$@ MB. Speakers already found stay, and you can download them again."
+            "value": "Frees %1$@ MB. Transcripts keep their speakers."
           }
         }
       }
@@ -1054,7 +1043,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This frees %1$@ MB. You can download it again."
+            "value": "Frees %1$@ MB."
           }
         }
       }
@@ -1065,7 +1054,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This frees %1$@ MB. It's the only model downloaded, so you'll choose a model again before transcribing."
+            "value": "Frees %1$@ MB. It's your only model."
           }
         }
       }
@@ -1076,7 +1065,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This frees %1$@ MB, and pktito switches to the %2$@ model. You can download it again."
+            "value": "Frees %1$@ MB. pktito will use the %2$@ model."
           }
         }
       }
@@ -1099,7 +1088,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Better model"
+            "value": "Parakeet Ultra"
+          }
+        }
+      }
+    },
+    "manage_better_text": {
+      "extractionState": "manual",
+      "comment": "under it; %1$s is the model's name in the menu, \"Multilingual\", %2$s its megabytes (manage.better_text)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More accurate %1$@ model · %2$@ MB"
           }
         }
       }
@@ -1183,13 +1184,13 @@
         }
       }
     },
-    "manage_faster_text_computer": {
+    "manage_faster_text": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The %1$@ model on this computer's NPU · %2$@ MB download"
+            "value": "%1$@ on the NPU · %2$@ MB"
           }
         }
       }
@@ -1200,29 +1201,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The %1$@ model on this %2$@'s Neural Engine · %3$@ MB download"
-          }
-        }
-      }
-    },
-    "manage_faster_text_phone": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The %1$@ model on this phone's NPU · %2$@ MB download"
-          }
-        }
-      }
-    },
-    "manage_faster_text_tablet": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The %1$@ model on this tablet's NPU · %2$@ MB download"
+            "value": "%1$@ on the Neural Engine · %2$@ MB"
           }
         }
       }
@@ -1322,7 +1301,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "pktito is using the speaker models. Try again when it's done."
+            "value": "The speaker models are in use."
           }
         }
       }
@@ -1357,7 +1336,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Newer build"
+            "value": "Update"
           }
         }
       }
@@ -1379,7 +1358,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "A newer build of the %1$@ model · %2$@ MB download"
+            "value": "%1$@ model · %2$@ MB"
           }
         }
       }
@@ -1474,18 +1453,6 @@
         }
       }
     },
-    "models_download_size": {
-      "extractionState": "manual",
-      "comment": "a size and the words after it as one, so that a line breaks before the size, not inside it: the model menu on the Galaxy S24 broke \"753 MB\" from \"download\" (2026-11-03), as Faster's line did \"more\"",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ MB download"
-          }
-        }
-      }
-    },
     "models_downloaded": {
       "extractionState": "manual",
       "localizations": {
@@ -1504,18 +1471,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "pktito uses these models. Each is provided as is, without warranties. pktito is not affiliated with or endorsed by their makers."
-          }
-        }
-      }
-    },
-    "models_languages_among": {
-      "extractionState": "manual",
-      "comment": "a model of several's languages, %1$s (\"25 European languages\"), and the system's language among them, %2$s, as one sentence (models.languages_among)",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@, %2$@ among them"
           }
         }
       }
@@ -1571,7 +1526,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ is now Parakeet Ultra, with fewer errors in 23 of its 25 languages"
+            "value": "%1$@ is now Parakeet Ultra"
           }
         }
       }
@@ -1749,7 +1704,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This computer's NPU can't run the model, so pktito uses its processor instead"
+            "value": "This computer's NPU can't run this model. Using the processor."
           }
         }
       }
@@ -1760,7 +1715,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This computer's NPU can't run the model. pktito can use its processor instead, after a %1$@ MB download."
+            "value": "This computer's NPU can't run this model. The processor version is a %1$@ MB download."
           }
         }
       }
@@ -1772,7 +1727,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This phone's NPU can't run the model. pktito can use its processor instead, after a %1$@ MB download."
+            "value": "This phone's NPU can't run this model. The processor version is a %1$@ MB download."
           }
         }
       }
@@ -1783,7 +1738,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This tablet's NPU can't run the model. pktito can use its processor instead, after a %1$@ MB download."
+            "value": "This tablet's NPU can't run this model. The processor version is a %1$@ MB download."
           }
         }
       }
@@ -1795,7 +1750,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This phone's NPU can't run the model, so pktito uses its processor instead"
+            "value": "This phone's NPU can't run this model. Using the processor."
           }
         }
       }
@@ -1806,7 +1761,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This tablet's NPU can't run the model, so pktito uses its processor instead"
+            "value": "This tablet's NPU can't run this model. Using the processor."
+          }
+        }
+      }
+    },
+    "offers_better": {
+      "extractionState": "manual",
+      "comment": "the start screen's line for it alone; %1$s is the model's name in the menu (offers.better)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parakeet Ultra, a more accurate %1$@ model, is available."
           }
         }
       }
@@ -1817,7 +1784,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This computer's NPU can run the %1$@ model faster."
+            "value": "The %1$@ model can run faster on this computer."
           }
         }
       }
@@ -1829,7 +1796,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This %1$@'s Neural Engine can run the %2$@ model faster."
+            "value": "The %2$@ model can run faster on this %1$@."
           }
         }
       }
@@ -1841,7 +1808,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This phone's NPU can run the %1$@ model faster."
+            "value": "The %1$@ model can run faster on this phone."
           }
         }
       }
@@ -1852,7 +1819,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This tablet's NPU can run the %1$@ model faster."
+            "value": "The %1$@ model can run faster on this tablet."
           }
         }
       }
@@ -1887,7 +1854,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Speakers is off: updated model files are required for this version."
+            "value": "Speakers needs a model update."
           }
         }
       }
@@ -1898,7 +1865,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "A newer build of the %1$@ model is available."
+            "value": "An update to the %1$@ model is available."
           }
         }
       }
@@ -2036,7 +2003,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This %1$@'s Neural Engine can't run the model, so pktito uses its processor instead"
+            "value": "This %1$@'s Neural Engine can't run this model. Using the processor."
           }
         }
       }
@@ -2048,7 +2015,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This %1$@'s Neural Engine can't run the model. pktito can use its processor instead, after a %2$@ MB download."
+            "value": "This %1$@'s Neural Engine can't run this model. The processor version is a %2$@ MB download."
           }
         }
       }
@@ -2433,7 +2400,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Download the %1$@ model · %2$@ MB"
+            "value": "Download · %1$@ MB"
           }
         }
       }
@@ -2444,18 +2411,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Download the %1$@ model · %2$@ MB to go"
-          }
-        }
-      }
-    },
-    "setup_have_file": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "I already have a model file…"
+            "value": "Resume · %1$@ MB left"
           }
         }
       }
@@ -2467,18 +2423,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Speech model"
-          }
-        }
-      }
-    },
-    "setup_on_device": {
-      "extractionState": "manual",
-      "comment": "the desktop's setup.on_computer",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "on this device"
           }
         }
       }
@@ -2511,7 +2455,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Use the %1$@ model"
+            "value": "Use %1$@"
           }
         }
       }
@@ -2579,7 +2523,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "To tell the speakers apart, pktito needs its speaker models: open-source AI models that run on this device (%1$@ MB). They handle up to %2$lld speakers. Download them now?"
+            "value": "Speakers needs a %1$@ MB download. It handles up to %2$lld speakers."
           }
         }
       }
@@ -2591,7 +2535,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Updated model files are required to use Speakers with this version (%1$@ MB). Download them now?"
+            "value": "Speakers needs a %1$@ MB update."
           }
         }
       }
@@ -3266,18 +3210,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Not now"
-          }
-        }
-      }
-    },
-    "upgrade_text": {
-      "extractionState": "manual",
-      "comment": "what Better model offers, and the start screen's line for it alone; %1$s is the model's name in the menu, \"Multilingual\", %2$s its megabytes (upgrade.text)",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A better %1$@ model: Parakeet Ultra, with fewer errors in 23 of its 25 languages · %2$@ MB"
           }
         }
       }

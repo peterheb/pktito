@@ -500,7 +500,7 @@ class Shots {
     fun modelMenuDark() =
         shot("models", true, act = modelMenu) { Ready(emptyList(), readyActions, models) }
 
-    // where a size and its word could part, as the S24's menu did (models_download_size)
+    // a narrow menu: the size and its unit stay on one line (manage_size)
     @Test
     fun modelMenuNarrow() =
         shot("models-360", false, narrow = true, act = modelMenu) {
@@ -1987,11 +1987,9 @@ class Shots {
         }
 
     // a retired model in use: its successor is offered, never downloaded unasked (Peter,
-    // 2026-11-26): the start screen's one line, and Manage models' Better model under the
+    // 2026-11-26): the start screen's one line, and Manage models' row for it under the
     // retired model's own row
-    private val better =
-        "A better Multilingual model: Parakeet Ultra, with fewer errors in 23 of its 25 " +
-            "languages\u00a0· 648\u00a0MB"
+    private val better = "Parakeet Ultra, a more accurate Multilingual model, is available."
 
     private fun offering(text: String) = ReadyActions({}, {}, {}, {}, {}, offer = text)
 

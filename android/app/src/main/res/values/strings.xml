@@ -166,18 +166,12 @@
     <string name="catalog_multilingual_about">25 European languages</string>
     <string name="models_named">%1$s model</string>
     <string name="models_downloaded">Downloaded</string>
-    <!-- a size and the words after it as one, so that a line breaks before
-         the size, not inside it: the model menu on the Galaxy S24 broke "753 MB"
-         from "download" (2026-11-03), as Faster's line did "more" -->
-    <string name="models_download_size">%1$s&#160;MB&#160;download</string>
-    <!-- a model of several's languages, %1$s ("25 European languages"), and the system's language among them, %2$s, as one sentence (models.languages_among) -->
-    <string name="models_languages_among">%1$s, %2$s among them</string>
     <string name="models_open_file">Open a model file…</string>
     <string name="models_using">Using the %1$s model</string>
     <string name="models_using_file">Using %1$s</string>
     <string name="models_ready">%1$s model ready</string>
     <!-- once Parakeet Ultra has taken v3's place; %1$s is the model's name in the menu, "Multilingual" (models.replaced) -->
-    <string name="models_replaced">%1$s is now Parakeet Ultra, with fewer errors in 23 of its 25 languages</string>
+    <string name="models_replaced">%1$s is now Parakeet Ultra</string>
     <string name="models_manage">Manage models…</string>
     <!-- Manage models (manage.*), which the desktop's Store edition has
          where the others show the folder; the Android-only ones say so -->
@@ -190,19 +184,19 @@
     <string name="manage_used_gb">%1$s&#160;GB&#160;used</string>
     <string name="manage_none">No models downloaded</string>
     <string name="manage_ask_title">Delete the %1$s model?</string>
-    <string name="manage_ask_text">This frees %1$s&#160;MB. You can download it again.</string>
-    <string name="manage_ask_text_switch">This frees %1$s&#160;MB, and pktito switches to the %2$s model. You can download it again.</string>
-    <string name="manage_ask_text_last">This frees %1$s&#160;MB. It\'s the only model downloaded, so you\'ll choose a model again before transcribing.</string>
+    <string name="manage_ask_text">Frees %1$s&#160;MB.</string>
+    <string name="manage_ask_text_switch">Frees %1$s&#160;MB. pktito will use the %2$s model.</string>
+    <string name="manage_ask_text_last">Frees %1$s&#160;MB. It\'s your only model.</string>
     <string name="manage_ask_part_title">Delete the paused download?</string>
-    <string name="manage_ask_part_text">This frees %1$s&#160;MB. Downloading the %2$s model again starts over.</string>
+    <string name="manage_ask_part_text">Frees %1$s&#160;MB. The download starts over.</string>
     <string name="manage_cant_delete">Couldn\'t delete the model</string>
     <string name="manage_speakers">Speaker models</string>
     <string name="manage_ask_speakers_title">Delete the speaker models?</string>
-    <string name="manage_ask_speakers_text">This frees %1$s&#160;MB. Speakers already found stay, and you can download them again.</string>
-    <string name="manage_ask_speakers_part_text">This frees %1$s&#160;MB. Downloading the speaker models again starts over.</string>
+    <string name="manage_ask_speakers_text">Frees %1$s&#160;MB. Transcripts keep their speakers.</string>
+    <string name="manage_ask_speakers_part_text">Frees %1$s&#160;MB. The download starts over.</string>
     <!-- Manage models, under Speaker models where an update of the app needs more of them than are here; its button is manage_update_get -->
     <string name="manage_speakers_more">Update required&#160;· %1$s&#160;MB</string>
-    <string name="manage_speakers_busy">pktito is using the speaker models. Try again when it\'s done.</string>
+    <string name="manage_speakers_busy">The speaker models are in use.</string>
     <!-- the NPU's edition offered for a model downloaded for the processor
          (manage.faster, manage.faster_text, manage.get), the device by its
          kind, as iOS's name an iPhone or an iPad: a computer where Android
@@ -212,59 +206,57 @@
     <string name="manage_faster_phone">Faster on this phone</string>
     <string name="manage_faster_tablet">Faster on this tablet</string>
     <string name="manage_faster_computer">Faster on this computer</string>
-    <string name="manage_faster_text_phone">The %1$s model on this phone\'s NPU&#160;· %2$s&#160;MB&#160;download</string>
-    <string name="manage_faster_text_tablet">The %1$s model on this tablet\'s NPU&#160;· %2$s&#160;MB&#160;download</string>
-    <string name="manage_faster_text_computer">The %1$s model on this computer\'s NPU&#160;· %2$s&#160;MB&#160;download</string>
+    <string name="manage_faster_text">%1$s on the NPU&#160;· %2$s&#160;MB</string>
     <string name="manage_get">Download</string>
-    <string name="manage_update">Newer build</string>
-    <string name="manage_update_text">A newer build of the %1$s model&#160;· %2$s&#160;MB&#160;download</string>
+    <string name="manage_update">Update</string>
+    <string name="manage_update_text">%1$s model&#160;· %2$s&#160;MB</string>
     <string name="manage_update_get">Update</string>
     <!-- Manage models, the row that offers the model that took a retired one's place while the retired one is in use; its button is manage_get (manage.better) -->
-    <string name="manage_better">Better model</string>
-    <!-- what Better model offers, and the start screen's line for it alone; %1$s is the model's name in the menu, "Multilingual", %2$s its megabytes (upgrade.text) -->
-    <string name="upgrade_text">A better %1$s model: Parakeet Ultra, with fewer errors in 23 of its 25 languages&#160;· %2$s&#160;MB</string>
+    <string name="manage_better">Parakeet Ultra</string>
+    <!-- under it; %1$s is the model's name in the menu, "Multilingual", %2$s its megabytes (manage.better_text) -->
+    <string name="manage_better_text">More accurate %1$s model&#160;· %2$s&#160;MB</string>
+    <!-- the start screen's line for it alone; %1$s is the model's name in the menu (offers.better) -->
+    <string name="offers_better">Parakeet Ultra, a more accurate %1$s model, is available.</string>
     <!-- the start screen's line for what this version offers that is not downloaded, beside models_manage: it is not said again until something else is offered (upgrade.not_now) -->
     <string name="upgrade_not_now">Not now</string>
     <!-- the start screen's line where one thing is offered; %1$s is the model's name in the menu (offers.*) -->
-    <string name="offers_faster_phone">This phone\'s NPU can run the %1$s model faster.</string>
-    <string name="offers_faster_tablet">This tablet\'s NPU can run the %1$s model faster.</string>
-    <string name="offers_faster_computer">This computer\'s NPU can run the %1$s model faster.</string>
-    <string name="offers_update">A newer build of the %1$s model is available.</string>
-    <string name="offers_speakers">Speakers is off: updated model files are required for this version.</string>
+    <string name="offers_faster_phone">The %1$s model can run faster on this phone.</string>
+    <string name="offers_faster_tablet">The %1$s model can run faster on this tablet.</string>
+    <string name="offers_faster_computer">The %1$s model can run faster on this computer.</string>
+    <string name="offers_update">An update to the %1$s model is available.</string>
+    <string name="offers_speakers">Speakers needs a model update.</string>
     <!-- the same line where several are offered -->
     <plurals name="offers_several">
         <item quantity="one">%d model update is available.</item>
         <item quantity="other">%d model updates are available.</item>
     </plurals>
     <!-- the NPU refused the model, which goes on with the processor, as iOS's prepare_cpu says it of the Neural Engine -->
-    <string name="npu_cpu_phone">This phone\'s NPU can\'t run the model, so pktito uses its processor instead</string>
-    <string name="npu_cpu_tablet">This tablet\'s NPU can\'t run the model, so pktito uses its processor instead</string>
-    <string name="npu_cpu_computer">This computer\'s NPU can\'t run the model, so pktito uses its processor instead</string>
+    <string name="npu_cpu_phone">This phone\'s NPU can\'t run this model. Using the processor.</string>
+    <string name="npu_cpu_tablet">This tablet\'s NPU can\'t run this model. Using the processor.</string>
+    <string name="npu_cpu_computer">This computer\'s NPU can\'t run this model. Using the processor.</string>
     <!-- the same, where the processor's edition, the whole file, is not here yet: nothing downloads by itself, so it waits for the setup screen's Download of %1$s MB (iOS's prepare_cpu_get) -->
-    <string name="npu_cpu_get_phone">This phone\'s NPU can\'t run the model. pktito can use its processor instead, after a %1$s&#160;MB download.</string>
-    <string name="npu_cpu_get_tablet">This tablet\'s NPU can\'t run the model. pktito can use its processor instead, after a %1$s&#160;MB download.</string>
-    <string name="npu_cpu_get_computer">This computer\'s NPU can\'t run the model. pktito can use its processor instead, after a %1$s&#160;MB download.</string>
+    <string name="npu_cpu_get_phone">This phone\'s NPU can\'t run this model. The processor version is a %1$s&#160;MB download.</string>
+    <string name="npu_cpu_get_tablet">This tablet\'s NPU can\'t run this model. The processor version is a %1$s&#160;MB download.</string>
+    <string name="npu_cpu_get_computer">This computer\'s NPU can\'t run this model. The processor version is a %1$s&#160;MB download.</string>
     <!-- Android's own: the room left, a download under way, the copy of a model file opened -->
     <string name="manage_free_mb">%1$s&#160;MB&#160;free</string>
     <string name="manage_free_gb">%1$s&#160;GB&#160;free</string>
     <string name="manage_downloading">Downloading&#160;· %1$s of %2$s&#160;MB</string>
     <string name="manage_ask_own_title">Delete the copy of %1$s?</string>
-    <string name="manage_ask_own_switch">This frees %1$s&#160;MB, and pktito switches to the %2$s model. The file you opened is not affected.</string>
-    <string name="manage_ask_own_last">This frees %1$s&#160;MB. It\'s the only model here, so you\'ll choose a model again before transcribing. The file you opened is not affected.</string>
+    <string name="manage_ask_own_switch">Frees %1$s&#160;MB. pktito will use the %2$s model. Your original file stays.</string>
+    <string name="manage_ask_own_last">Frees %1$s&#160;MB. It\'s your only model. Your original file stays.</string>
     <string name="setup_title">Choose a speech model</string>
     <string name="setup_legend">Speech model</string>
-    <string name="setup_on_device">on this device</string><!-- setup.on_computer -->
     <string name="setup_size">%1$s&#160;MB</string>
     <string name="setup_accuracy">Accuracy varies by language.</string>
     <string name="setup_details">Details</string>
-    <string name="setup_have_file">I already have a model file…</string>
     <plurals name="setup_waiting">
         <item quantity="one">%d file waiting</item>
         <item quantity="other">%d files waiting</item>
     </plurals>
-    <string name="setup_use">Use the %1$s model</string>
-    <string name="setup_download">Download the %1$s model&#160;· %2$s&#160;MB</string>
-    <string name="setup_download_rest">Download the %1$s model&#160;· %2$s&#160;MB&#160;to&#160;go</string>
+    <string name="setup_use">Use %1$s</string>
+    <string name="setup_download">Download&#160;· %1$s&#160;MB</string>
+    <string name="setup_download_rest">Resume&#160;· %1$s&#160;MB&#160;left</string>
     <string name="download_title">Downloading the %1$s model</string>
     <!-- the speaker models' download notification (Speakers) -->
     <string name="download_title_speakers">Downloading the speaker models</string>
@@ -284,7 +276,6 @@
     <string name="download_try_again">Try again</string>
     <string name="download_trying">Trying…</string>
     <string name="download_retrying">Retrying automatically</string>
-    <string name="download_use_file">Use a model file…</string>
     <string name="download_damaged">The download was damaged</string>
     <string name="download_not_answering">%1$s isn\'t answering</string>
     <string name="download_not_found">Model not found</string>
@@ -390,9 +381,9 @@
     <!-- %1$s is the models' size in MB, a whole number: 100 -->
     <!-- %2$d is how many speakers they tell apart: 8 -->
     <!-- no count of the models and no maker's name: the words hold whatever the set comes to hold -->
-    <string name="speakers_ask_about">To tell the speakers apart, pktito needs its speaker models: open-source AI models that run on this device (%1$s&#160;MB). They handle up to %2$d speakers. Download them now?</string>
+    <string name="speakers_ask_about">Speakers needs a %1$s&#160;MB download. It handles up to %2$d speakers.</string>
     <!-- the same question after an update of the app whose speaker models are more than the ones here: %1$s is the megabytes still to download; no count of the models, the words hold whatever the set comes to hold -->
-    <string name="speakers_ask_more">Updated model files are required to use Speakers with this version (%1$s&#160;MB). Download them now?</string>
+    <string name="speakers_ask_more">Speakers needs a %1$s&#160;MB update.</string>
     <string name="speakers_download">Download</string>
     <string name="speakers_downloading">Downloading the speaker models, %1$d%%</string>
     <string name="speakers_ready">Speaker models ready</string>

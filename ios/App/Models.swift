@@ -80,7 +80,7 @@ final class Models {
     var news: String?
     /// the model that took a retired one's place in the catalog, by name,
     /// while the retired one is in use and it is not here (retire): offered,
-    /// on the start screen's line and in Manage models (Better model), and
+    /// on the start screen's line and in Manage models (its row), and
     /// its download, once asked for, Manage models', not the setup screen's
     /// (AppState.setup)
     private(set) var successor: String?
@@ -262,7 +262,7 @@ final class Models {
         for o in offers {
             let name = label(o.key)
             if o.name == successor, !o.have, o.partial == 0 {
-                out.append(("better:\(o.name)", L("upgrade_text", name, mb(o.bytes))))
+                out.append(("better:\(o.name)", L("offers_better", name)))
             }
             if o.faster > 0 {
                 out.append(
