@@ -2989,12 +2989,20 @@ function placeOf(row, stays = null) {
     }
   }
   return el
-    ? { t: Number(el.dataset.t), y: el.getBoundingClientRect().top }
+    ? {
+        t: Number(el.dataset.t),
+        y: el.getBoundingClientRect().top,
+        top: tr.scrollTop === 0,
+      }
     : null;
 }
+/* A transcript read from its start stays at its start: kept in the window,
+   its first row went out of sight under a line that came above it (the
+   recognized names' note, 48 px at 820x760; the desktop sweep, 2026-12-07). */
 function toPlace(f, place) {
   const el = place && rowEl(at(f.segments, place.t));
-  if (el && !el.hidden)
+  if (place && place.top) $("transcript").scrollTop = 0;
+  else if (el && !el.hidden)
     $("transcript").scrollTop += el.getBoundingClientRect().top - place.y;
 }
 
@@ -4311,7 +4319,8 @@ function showRecognizing(f) {
   const on = recognizing.has(f.recentId);
   $("pace").hidden = !on;
   if (on)
-    $("pace").textContent = t(
+    // whole in its tooltip, where a narrow window cuts it short (app.css)
+    $("pace").textContent = $("pace").title = t(
       recognizing.get(f.recentId) ? "voices.updating" : "voices.recognizing",
     );
 }
@@ -4986,7 +4995,7 @@ function renameIn(m, f, s) {
           `${c.here ? `<small>${esc(t("speakers.same_here"))}</small>` : ""}</button>`,
       )
       .join("");
-    menuFits();
+    placeMenu();
   };
   voicesLoad().then((v) => {
     if (!v || !v.on || !field.isConnected) return;
@@ -5045,6 +5054,7 @@ function renameIn(m, f, s) {
       toastErr(err);
     }
   };
+  placeMenu();
   field.focus({ preventScroll: true });
   field.select();
 }
@@ -5536,15 +5546,31 @@ function openMenu(anchor, keys, html, place, wire) {
   m.removeAttribute("aria-label");
   m.hidden = false;
   menuFor = anchor;
+  menuPlace = place;
   anchor.setAttribute("aria-expanded", "true");
   wire(m);
-  const r = anchor.getBoundingClientRect(),
-    w = m.offsetWidth,
+  placeMenu();
+  const first = m.querySelector("button, input");
+  if (first && keys) first.focus({ preventScroll: true });
+}
+
+/* The open menu beside its button: on the side asked for where it fits,
+   else on the side with more room, never over the button, and as tall as
+   that side lets it be, scrolling inside past that. Placed again whenever
+   it changes: a turn's menu that becomes the speaker's card, a card that
+   grows names under its field, its button scrolled. Placed once, a menu
+   taller than the room above and below its button had been pushed to the
+   window's top, over its own line and past the bottom (Rename unreachable
+   at 480x480), and the card that replaced it stayed there, 130-417 px from
+   the line it named (the desktop sweep, 2026-12-07). */
+let menuPlace = "";
+function placeMenu() {
+  if (!menuFor) return;
+  const m = $("menu"),
+    r = menuFor.getBoundingClientRect();
+  m.style.maxHeight = "";
+  const w = m.offsetWidth,
     h = m.offsetHeight;
-  const left = place.includes("right") ? r.right - w : r.left;
-  let top = place.includes("up") ? r.top - h - 6 : r.bottom + 6;
-  if (top + h > innerHeight - 12) top = r.top - h - 6;
-  m.style.left = `${Math.max(12, Math.min(innerWidth - w - 12, left))}px`;
   // never under the window's own controls (app.css, --chrome-clear)
   const clear =
     parseFloat(
@@ -5552,19 +5578,38 @@ function openMenu(anchor, keys, html, place, wire) {
         "--chrome-clear",
       ),
     ) || 0;
-  m.style.top = `${Math.max(12, clear, top)}px`;
-  const first = m.querySelector("button, input");
-  if (first && keys) first.focus({ preventScroll: true });
+  const above = r.top - 6 - Math.max(12, clear),
+    below = innerHeight - 12 - (r.bottom + 6),
+    up = menuPlace.includes("up")
+      ? h <= above || above >= below
+      : h > below && above > below,
+    room = Math.max(0, up ? above : below);
+  if (h > room) m.style.maxHeight = `${room}px`;
+  const left = menuPlace.includes("right") ? r.right - w : r.left;
+  m.style.left = `${Math.max(12, Math.min(innerWidth - w - 12, left))}px`;
+  m.style.top = `${up ? r.top - 6 - Math.min(h, room) : r.bottom + 6}px`;
 }
-
-/* A menu that grew, as a speaker's card does when names come up under its
-   field, moved up to stay in the window. */
-function menuFits() {
-  const m = $("menu"),
-    over = m.getBoundingClientRect().bottom - (innerHeight - 12);
-  if (over > 0)
-    m.style.top = `${Math.max(12, parseFloat(m.style.top) - over)}px`;
-}
+addEventListener("resize", placeMenu);
+/* A menu goes with its button when what holds the button scrolls, and
+   closes when the button leaves sight: left where it was, a person's menu
+   in Saved speakers came to stand beside the next person (the desktop
+   sweep, 2026-12-07). */
+document.addEventListener(
+  "scroll",
+  (e) => {
+    const box = e.target;
+    if (!menuFor || box === $("menu") || $("menu").contains(box)) return;
+    if (box !== document && !box.contains(menuFor)) return;
+    const r = menuFor.getBoundingClientRect(),
+      b =
+        box === document
+          ? { top: 0, bottom: innerHeight }
+          : box.getBoundingClientRect();
+    if (r.bottom < b.top || r.top > b.bottom) closeMenu();
+    else placeMenu();
+  },
+  true,
+);
 
 /* The keyboard's place, if it was in the menu, goes back to its button; a
    card's clip stops. */

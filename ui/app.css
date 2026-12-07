@@ -1504,9 +1504,25 @@ html:not([data-chrome="win"]) .pk-head > #stop {
 .pk-times {
   display: flex;
   align-items: baseline;
+  min-width: 0;
 }
 .pk-times #dur {
   margin-left: auto;
+  padding-left: 12px;
+  flex-shrink: 0;
+}
+/* the strip's status ("Recognizing speakers…") after the volume, as far
+   from it as the volume from the time, and cut short in a narrow window:
+   whole, it ran over the length and widened the page at 480 px (the
+   desktop sweep, 2026-12-07) */
+.pk-times #pace {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pk-vol:not([hidden]) + #pace {
+  margin-left: 20px;
 }
 /* a match's tick, 2 px drawn in a target 9 px wide that reaches down to the
    times: 7 px tall alone was hard to hit (the Windows test, 2026-10-22);
@@ -2826,6 +2842,9 @@ html:not([data-chrome="win"]) .pk-head > #stop {
   width: max-content;
   min-width: 240px;
   max-width: min(420px, calc(100vw - 24px));
+  /* placeMenu sets max-height to the room beside its button */
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .pk-mi {
   display: grid;
