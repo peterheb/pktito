@@ -1027,7 +1027,7 @@ pub extern "C" fn pkapp_hear(
         let model = pktito::Model::load(&path)?;
         // the library's threads (pk_embed_new: a phone's prime and big
         // cores, eight at most): a Galaxy S24's six take 106 ms a clip of
-        // 4 s where two take 194, and a recording has 64 clips at most
+        // 4 s where two take 194, and a recording has 24 clips at most
         let mut embed = pktito::Embed::new(&model, 0)?;
         let r = voices::hear(&data, &id, cut, &mut embed)?;
         voices::prune(&data);

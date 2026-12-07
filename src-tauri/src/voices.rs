@@ -51,8 +51,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// The clips a speaker is heard in: what the rule was measured with.
-pub const MAX_CLIPS: usize = 8;
+/// The clips a speaker is heard in: three name as the eight the rule was
+/// measured with did (186 of 187 returning speakers, none wrongly, with B4;
+/// libpktito's docs/VOICES.md, "Three clips a speaker"), and a recording
+/// of eight speakers is 24 clips, not 64: 2.6 s on a Galaxy S24, not 6.8.
+pub const MAX_CLIPS: usize = 3;
 /// The voices a person keeps: what pk_voice_name was measured with
 /// (libpktito's docs/VOICES.md, 2026-12-04). Past it the oldest of those
 /// added goes (add_voice).
