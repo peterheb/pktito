@@ -309,6 +309,8 @@
     <string name="speakers_downloading">[Ďőwńłőąďįńg țhę șpęąkęř mőďęłș, %1$d%% ····· ····]</string>
     <string name="speakers_ready">[Șpęąkęř mőďęłș řęąďý ····· ···]</string>
     <string name="speakers_finding">[Fįńďįńg țhę șpęąkęřș… ······]</string>
+    <string name="voices_recognizing">[Řęčőgńįżįńg șpęąkęřș… ······]</string>
+    <string name="voices_updating">[Űpďąțįńg șąvęď șpęąkęřș… ····· ·]</string>
     <string name="speakers_limit">[Űp țő %1$d șpęąkęřș ······]</string>
     <string name="speakers_limit_about">[pkțįțő čąń țęłł űp țő %1$d șpęąkęřș ąpąřț. Wįțh mőřę vőįčęș țhąń țhąț, șőmę gęț mįxęď űp. ····· ····· ····· ·····]</string>
     <string name="speakers_no_model">[Țhę șpęąkęř mőďęłș ąřęń’ț ďőwńłőąďęď ····· ······]</string>

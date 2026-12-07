@@ -300,6 +300,14 @@ enum Core {
         return (h?.speakers ?? [], h?.proposed ?? [])
     }
 
+    /// Whether hear will first make the saved voices again for this build's
+    /// embedder, once (voices.rs, updating).
+    static func voicesUpdating() -> Bool {
+        struct Updating: Decodable { let updating: Bool }
+        return (try? take(pkapp_voices_updating(Recents.data.path), as: Updating.self).updating)
+            ?? false
+    }
+
     /// Speaker n of transcript id as they were heard in it, to play.
     static func heardWav(_ id: String, _ n: Int) throws -> URL {
         URL(

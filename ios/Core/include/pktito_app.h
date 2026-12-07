@@ -124,7 +124,9 @@ char *pkapp_relink(const char *data, const char *id, const char *path, uint64_t 
  * pkapp_keep_speakers. pkapp_voice_remove, pkapp_voices_delete_all: {}.
  * pkapp_heard: {"speakers": those of transcript id with a clip to play,
  * "proposed": those whose names were recognized}.
- * pkapp_voice_wav, pkapp_heard_wav: {"path"}, a WAV to play. */
+ * pkapp_voice_wav, pkapp_heard_wav: {"path"}, a WAV to play.
+ * pkapp_voices_updating: {"updating": whether pkapp_hear will first make the
+ * saved voices again for this build's embedder}. */
 char *pkapp_hear(const char *data, const char *dir, const char *id);
 char *pkapp_voices(const char *data);
 char *pkapp_voices_on(const char *data, bool on);
@@ -134,6 +136,7 @@ char *pkapp_voice_remove(const char *data, const char *person, const char *voice
 char *pkapp_voices_delete_all(const char *data);
 char *pkapp_voice_wav(const char *data, const char *voice);
 char *pkapp_heard(const char *data, const char *id);
+char *pkapp_voices_updating(const char *data);
 char *pkapp_heard_wav(const char *data, const char *id, uint32_t n);
 
 /* {"key"}: what a model file pkapp_load refused means, for the app's words */

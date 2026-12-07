@@ -33,6 +33,9 @@ struct Strip: View {
     let review: Bool
     /// at work, the time's place: the step, or the pace
     let left: String
+    /// In review, words in the time's place while the player is still: the
+    /// speakers being recognized (Voices.hearing).
+    var note: String? = nil
     var why: String?
     var locate: (() -> Void)?
     let hits: [Hit]
@@ -173,7 +176,10 @@ struct Strip: View {
                     // the length under the time where the two don't fit on a
                     // line, still at the end: they name the waveform's ends
                     let time = Group {
-                        if review {
+                        if review, let note, !player.playing {
+                            Text(note).font(tstamp).foregroundStyle(Pk.termInk)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else if review {
                             TimeMenu(
                                 text: AppState.shared.base.with(duration: duration, video: t.fps)
                                     .at(scrub.map { $0 * duration } ?? player.position))

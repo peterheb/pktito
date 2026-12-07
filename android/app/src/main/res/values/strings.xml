@@ -389,6 +389,10 @@
     <string name="speakers_downloading">Downloading the speaker models, %1$d%%</string>
     <string name="speakers_ready">Speaker models ready</string>
     <string name="speakers_finding">Finding the speakers…</string>
+    <!-- under the transcript, for the seconds after it is shown while its speakers are matched with the saved speakers: voices.recognizing -->
+    <string name="voices_recognizing">Recognizing speakers…</string>
+    <!-- in its place, once after an update to the app, while the saved speakers are made ready for it, which can take a minute: voices.updating -->
+    <string name="voices_updating">Updating saved speakers…</string>
     <!-- the (i) after the names with all of the model's speakers in use; %1$d is 8 -->
     <string name="speakers_limit">Up to %1$d speakers</string>
     <string name="speakers_limit_about">pktito can tell up to %1$d speakers apart. With more voices than that, some get mixed up.</string>

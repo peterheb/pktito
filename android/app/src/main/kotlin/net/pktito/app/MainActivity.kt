@@ -695,6 +695,8 @@ class MainActivity : ComponentActivity() {
                                 Speakers.finding ||
                                     (Downloads.speakers && Downloads.state?.step != "failed"),
                             heard = if (Speakers.finding) Speakers.heard else null,
+                            recognizing = Voices.hearing.isNotEmpty() && Voices.hearing == t.id,
+                            updating = Voices.updating,
                             shown = spoken,
                             turns = turns,
                             // and a speaker found, one voice or more, whose own turns it shows

@@ -89,6 +89,10 @@ class SpeakersView(
      * shows it as it shows a transcription's progress (app.js, showFinding)
      */
     val heard: Double?,
+    /** The transcript's speakers being recognized among the saved people (Voices.hearing). */
+    val recognizing: Boolean = false,
+    /** And the saved voices made ready for a new embedder first (Voices.updating). */
+    val updating: Boolean = false,
     /** the names show: the switch on and a speaker or more */
     val shown: Boolean,
     /**

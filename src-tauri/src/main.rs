@@ -442,7 +442,10 @@ fn ensure_embedder<'a>(slot: &'a mut Option<Embedder>, data: &Path) -> Option<&'
 /// embedded and kept, and each one recognized; the window told of names
 /// that changed ("voices"). Then the voices of transcripts let go from the
 /// recent list let go too. With recognizing speakers turned off, none of
-/// it: no clip is kept and no model fetched.
+/// it: no clip is kept and no model fetched. The window is told when it
+/// begins and ends ("voices_hearing"), and says so under the transcript:
+/// seconds in which nothing else showed that anything was happening (Peter,
+/// 2026-12-07, of the phones: "the app just appears hung").
 fn hear_voices(app: &AppHandle, id: &str, x: &[f32], stretches: &[transcribe::Stretch]) {
     if stretches.iter().all(|g| g.speaker == 0) {
         return;
@@ -455,12 +458,25 @@ fn hear_voices(app: &AppHandle, id: &str, x: &[f32], stretches: &[transcribe::St
     }
     let cut = voices::cut(x, stretches);
     let (app, id) = (app.clone(), id.to_string());
+    // "updating": the saved voices made again for a new embedder first
+    // (voices::updating), which the window says in other words
+    let hearing = |app: &AppHandle, id: &str, on: bool, updating: bool| {
+        let _ = app.emit(
+            "voices_hearing",
+            serde_json::json!({ "recent": id, "on": on, "updating": updating }),
+        );
+    };
+    hearing(&app, &id, true, false);
     std::thread::spawn(move || {
         let state = app.state::<AppState>();
         let mut slot = state.embedder.lock().unwrap();
         let Some(e) = ensure_embedder(&mut slot, &data) else {
+            hearing(&app, &id, false, false);
             return;
         };
+        if voices::updating(&data, e.embed.model()) {
+            hearing(&app, &id, true, true);
+        }
         let t = Instant::now();
         match voices::hear(&data, &id, cut, &mut e.embed) {
             Ok(r) => {
@@ -474,6 +490,7 @@ fn hear_voices(app: &AppHandle, id: &str, x: &[f32], stretches: &[transcribe::St
             Err(why) => eprintln!("voices: {id}: {why}"),
         }
         drop(slot);
+        hearing(&app, &id, false, false);
         voices::prune(&data);
     });
 }

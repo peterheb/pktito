@@ -1927,6 +1927,20 @@ pub extern "system" fn Java_net_pktito_app_Engine_voiceWav<'a>(
     })
 }
 
+/// Engine.updating(data): {"updating": whether Engine.hear will first make
+/// the saved voices again for this build's embedder (voices::updating)}.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_net_pktito_app_Engine_updating<'a>(
+    unowned: EnvUnowned<'a>,
+    _class: JClass<'a>,
+    data: JString<'a>,
+) -> JObject<'a> {
+    answer(unowned, [&data], |[data]| {
+        let on = model::EMBEDDER.is_some_and(|e| voices::updating(Path::new(&data), e.name));
+        Ok(serde_json::json!({ "updating": on }))
+    })
+}
+
 /// Engine.heard(data, id): transcript id's speakers as they were heard:
 /// {"speakers": those with a clip to play, "proposed": those whose names
 /// were recognized}.

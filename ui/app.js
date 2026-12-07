@@ -2131,6 +2131,7 @@ function buildMain(f, mode, key) {
   $("strip-wrap").hidden = mode === "error";
   $("transport").hidden = $("time").hidden = $("vol-box").hidden = !review;
   $("prog").hidden = $("pace").hidden = review;
+  if (review) showRecognizing(f);
   $("dur").textContent = f.duration == null ? "" : lengthOf(f);
   const wave = $("wave");
   if (review) {
@@ -4285,6 +4286,36 @@ async function voicesLoad() {
   }
 }
 
+/* the transcripts whose speakers are being recognized among the saved
+   people (main.rs, hear_voices): seconds after a transcript is shown, said
+   beside its time (Peter, 2026-12-07: "the app just appears hung") */
+const recognizing = new Map(); // recent id → whether saved voices are updating
+listen("voices_hearing", (e) => {
+  const r = e.payload;
+  if (r.on) recognizing.set(r.recent, !!r.updating);
+  else recognizing.delete(r.recent);
+  const f = current();
+  if (f && f.recentId === r.recent) showRecognizing(f);
+});
+
+/* f's strip in review: the pace's place says its speakers are being
+   recognized, while they are */
+function showRecognizing(f) {
+  if (
+    current() !== f ||
+    viewName() !== "work" ||
+    modeOf(f) !== "review" ||
+    f.finding
+  )
+    return;
+  const on = recognizing.has(f.recentId);
+  $("pace").hidden = !on;
+  if (on)
+    $("pace").textContent = t(
+      recognizing.get(f.recentId) ? "voices.updating" : "voices.recognizing",
+    );
+}
+
 /* names that changed elsewhere: a person recognized, renamed or forgotten
    in a transcript (main.rs, "voices") */
 listen("voices", (e) => {
@@ -4708,6 +4739,7 @@ function showFinding(f) {
     ])
       wave.removeAttribute(a);
     $("wavebtn").setAttribute("aria-label", t("wave.jump"));
+    showRecognizing(f);
     return showTime(f.pos);
   }
   $("pct").textContent = `${percent(g.done)}%`;

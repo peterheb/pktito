@@ -392,6 +392,37 @@ pub fn hear(data: &Path, id: &str, c: Cut, e: &mut Embed) -> Result<Option<Renam
 /// The lock is taken a file at a time: a store of a hundred transcripts
 /// is some hundreds of clips, half a minute on a phone, and a rename
 /// meanwhile finds each voice whole, of one model or the other.
+/// Whether hear will first make the saved voices again for model (renew):
+/// a voice saved, or a speaker kept, with another model's embedding. The
+/// apps say so while it runs, once, where it can take a minute: a voice a
+/// clip of 4 s, 106 ms each on a Galaxy S24 (Peter, 2026-12-07).
+pub fn updating(data: &Path, model: &str) -> bool {
+    let store = load_store(data);
+    if store.model.as_deref() == Some(model) {
+        return false;
+    }
+    if store
+        .people
+        .iter()
+        .flat_map(|p| &p.voices)
+        .any(|s| s.model != model)
+    {
+        return true;
+    }
+    fs::read_dir(root(data).join("heard"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|f| {
+            f.file_name()
+                .to_str()?
+                .strip_suffix(".json")
+                .map(String::from)
+        })
+        .filter_map(|id| load_heard(data, &id))
+        .any(|h| h.voices.iter().any(|v| v.model != model && v.audio))
+}
+
 fn renew(data: &Path, model: &str, embed: &mut dyn FnMut(&[f32]) -> Result<Vec<f32>, String>) {
     if load_store(data).model.as_deref() == Some(model) {
         return;
@@ -1823,6 +1854,11 @@ mod tests {
         };
         assert_eq!(recognize(&load_store(&data), &old(1, 0, false)), Some(0));
         assert_eq!(recognize(&load_store(&data), &new(1, 0)), None);
+        assert!(updating(&data, "b4"));
+        assert!(
+            !updating(&data, FIRST_MODEL),
+            "all of them the first model's already"
+        );
 
         // made again: 4 s of each clip, embedded as the new model would
         let mut calls = Vec::new();
@@ -1833,6 +1869,7 @@ mod tests {
         renew(&data, "b4", &mut embed);
         renew(&data, "b4", &mut embed);
         assert_eq!(calls, vec![CLIP, CLIP], "once each, and not again");
+        assert!(!updating(&data, "b4"), "nothing left to make again");
         let s = load_store(&data);
         assert_eq!(s.model.as_deref(), Some("b4"));
         assert_eq!(s.people[0].voices[0].model, "b4");

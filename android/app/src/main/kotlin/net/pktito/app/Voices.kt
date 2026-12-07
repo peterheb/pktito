@@ -66,6 +66,18 @@ object Voices {
     var heard by mutableStateOf<List<Int>>(emptyList())
         private set
 
+    /**
+     * The transcript whose speakers are being heard (hear): its clips embedded and matched with the
+     * saved people, seconds after the transcript is shown, during which a rename waits its turn on
+     * the keeper. The screen says so (Peter, 2026-12-07: "the app just appears hung"). "" for none.
+     */
+    var hearing by mutableStateOf("")
+        private set
+
+    /** And the saved voices made ready for a new embedder first, once (Engine.updating). */
+    var updating by mutableStateOf(false)
+        private set
+
     /** The line that says what the mark means was answered, Got it, once. */
     var seen by mutableStateOf(false)
         private set
@@ -210,8 +222,14 @@ object Voices {
         val app = context.applicationContext
         val began = SystemClock.elapsedRealtime()
         val data = Recents.data(app)
+        main.post {
+            hearing = id
+            updating = false
+        }
         val work =
             Speakers.keeper.submit<Triple<Renamed?, JSONObject?, Listed?>> {
+                val once = runCatching { JSONObject(Engine.updating(data)).optBoolean("updating") }
+                if (once.getOrDefault(false)) main.post { if (hearing == id) updating = true }
                 val named = runCatching {
                     val o = JSONObject(Engine.hear(data, Models.dir(app).path, id))
                     if (o.has("names"))
@@ -227,7 +245,12 @@ object Voices {
                 val h = runCatching { JSONObject(Engine.heard(data, id)) }.getOrNull()
                 Triple(named, h, listed(app))
             }
-        val (named, h, l) = runCatching { work.get() }.getOrNull() ?: return
+        val got = runCatching { work.get() }.getOrNull()
+        if (got == null) {
+            main.post { if (hearing == id) hearing = "" }
+            return
+        }
+        val (named, h, l) = got
         val clips = ints(h?.optJSONArray("speakers"))
         Log.i(
             TAG,
@@ -235,6 +258,7 @@ object Voices {
                 .format((SystemClock.elapsedRealtime() - began) / 1000.0),
         )
         main.post {
+            if (hearing == id) hearing = ""
             if (l != null) took(l)
             if (Transcriber.id != id) return@post
             heard = clips

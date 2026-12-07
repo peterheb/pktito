@@ -16,6 +16,15 @@ import UIKit
 final class Voices {
     static let shared = Voices()
 
+    /// The transcript whose speakers are being heard (hear): its clips
+    /// embedded and matched with the saved people, seconds after the
+    /// transcript is shown, during which a rename waits its turn on the
+    /// keeper. The screen says so (Peter, 2026-12-07: "the app just appears
+    /// hung"). "" for none.
+    var hearing = ""
+    /// And the saved voices made ready for a new embedder first, once.
+    var updating = false
+
     /// One voice of a person's (voices.rs, ListedVoice): whether its clip is
     /// there to play, and the file it was saved from, while that transcript
     /// is on the recent list.
@@ -120,8 +129,13 @@ final class Voices {
     func hear(_ id: String) {
         guard !id.isEmpty else { return }
         let time = BackgroundTime("speakers " + id)
+        hearing = id
+        updating = false
         Speakers.keeper.async {
             let began = Date()
+            if Core.voicesUpdating() {
+                Task { @MainActor in if self.hearing == id { self.updating = true } }
+            }
             var named: Renamed?
             do {
                 named = try Core.hear(id)
@@ -136,6 +150,7 @@ final class Voices {
                     named?.proposed.count ?? 0, Date().timeIntervalSince(began)))
             Task { @MainActor in
                 time.end()
+                if self.hearing == id { self.hearing = "" }
                 if let l { self.took(l) }
                 guard Transcriber.shared.id == id else { return }
                 self.heard = h.speakers

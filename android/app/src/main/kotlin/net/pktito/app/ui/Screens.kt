@@ -1051,6 +1051,12 @@ fun Work(
                     left =
                         when {
                             spk.heard != null -> stringResource(R.string.speakers_finding)
+                            // the playhead's time once they are: playing works meanwhile
+                            review && spk.recognizing && !playing ->
+                                stringResource(
+                                    if (spk.updating) R.string.voices_updating
+                                    else R.string.voices_recognizing
+                                )
                             review -> base.at(position)
                             step == "loading" -> stringResource(R.string.status_loading)
                             step == "reading" && read > 0 ->

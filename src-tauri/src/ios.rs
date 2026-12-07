@@ -1127,6 +1127,17 @@ pub extern "C" fn pkapp_voice_wav(data: *const c_char, voice: *const c_char) -> 
     })
 }
 
+/// {"updating": whether pkapp_hear will first make the saved voices again
+/// for this build's embedder (voices::updating)}.
+#[unsafe(no_mangle)]
+pub extern "C" fn pkapp_voices_updating(data: *const c_char) -> *mut c_char {
+    let data = PathBuf::from(arg(data));
+    answer(|| {
+        let on = model::EMBEDDER.is_some_and(|e| voices::updating(&data, e.name));
+        Ok(json!({ "updating": on }))
+    })
+}
+
 /// Transcript id's speakers as they were heard: {"speakers": those with a
 /// clip to play, "proposed": those whose names were recognized}.
 #[unsafe(no_mangle)]

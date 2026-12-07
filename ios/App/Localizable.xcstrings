@@ -3485,6 +3485,18 @@
         }
       }
     },
+    "voices_recognizing": {
+      "extractionState": "manual",
+      "comment": "under the transcript, for the seconds after it is shown while its speakers are matched with the saved speakers: voices.recognizing",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recognizing speakers…"
+          }
+        }
+      }
+    },
     "voices_remove": {
       "extractionState": "manual",
       "localizations": {
@@ -3536,6 +3548,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "Recognize speakers in new transcripts"
+          }
+        }
+      }
+    },
+    "voices_updating": {
+      "extractionState": "manual",
+      "comment": "in its place, once after an update to the app, while the saved speakers are made ready for it, which can take a minute: voices.updating",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updating saved speakers…"
           }
         }
       }

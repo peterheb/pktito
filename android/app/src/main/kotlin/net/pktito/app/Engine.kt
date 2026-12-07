@@ -255,6 +255,11 @@ object Engine {
      */
     @JvmStatic external fun heard(data: String, id: String): String
 
+    /**
+     * {"updating"}: whether hear will first make the saved voices again for this build's embedder.
+     */
+    @JvmStatic external fun updating(data: String): String
+
     /** Speaker n of transcript id as heard in it, a WAV to play: {"path"}, or an IOException. */
     @JvmStatic external fun heardWav(data: String, id: String, n: Int): String
 
