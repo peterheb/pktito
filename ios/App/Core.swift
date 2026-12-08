@@ -482,7 +482,7 @@ final class Diarizer: @unchecked Sendable {
 /// license asks to be kept, where it has them.
 struct ModelCredit: Decodable, Identifiable {
     let name: String
-    let task: String
+    var task: String
     let by: String
     let license: String
     let license_url: String

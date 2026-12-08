@@ -410,7 +410,13 @@ private struct Privacy: View {
 /// license asks to be kept.
 private struct ModelCredits: View {
     @Environment(\.horizontalSizeClass) private var size
-    @State private var all = Core.credits()
+    // the speaker embedder (task embed) is one of the speaker models, listed
+    // with the diarizer under Speakers, not under Other
+    @State private var all = Core.credits().map { m in
+        var m = m
+        if m.task == "embed" { m.task = "diarize" }
+        return m
+    }
 
     /// the tasks in the order About lists them, then any the catalog adds
     private var tasks: [String] {

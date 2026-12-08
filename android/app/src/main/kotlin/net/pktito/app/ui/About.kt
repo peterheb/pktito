@@ -414,7 +414,9 @@ private fun external(s: AnnotatedString) = buildAnnotatedString {
  */
 private class ModelCredit(j: JSONObject) {
     val name: String = j.getString("name")
-    val task: String = j.getString("task")
+    // the speaker embedder (task embed) is one of the speaker models, listed
+    // with the diarizer under Speakers, not under Other
+    val task: String = j.getString("task").let { if (it == "embed") "diarize" else it }
     val by: String = j.getString("by")
     val license: String = j.getString("license")
     val licenseUrl: String = j.getString("license_url")

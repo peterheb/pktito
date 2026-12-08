@@ -5909,7 +5909,12 @@ async function openNotices() {
    command: the catalog's, by build.rs), under what each does: its name, a
    link to its source; who it is by and its license, a link to it; what
    pktito changed of it; and the notice its license asks to be kept. */
-function creditsHtml(all) {
+function creditsHtml(models) {
+  // the speaker embedder (task embed) is one of the speaker models, listed
+  // with the diarizer under Speakers, not under Other
+  const all = models.map((m) =>
+    m.task === "embed" ? { ...m, task: "diarize" } : m,
+  );
   const known = ["transcribe", "diarize", "vad"];
   const tasks = [
     ...known.filter((k) => all.some((m) => m.task === k)),
