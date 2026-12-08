@@ -756,7 +756,11 @@ class MainActivity : ComponentActivity() {
                             gotIt = Voices::gotIt,
                             times = { u ->
                                 val tb = base.copy(video = t.fps, duration = t.duration)
-                                "${tb.at(u.start)}–${tb.at(u.end)}"
+                                // a line may break after the dash, never inside a
+                                // time: at 2.0x frames broke as "00:00:12:2" / "3"
+                                // (the Android sweep, 2026-12-07)
+                                val whole = { s: String -> s.toList().joinToString("\u2060") }
+                                "${whole(tb.at(u.start))}–\u200B${whole(tb.at(u.end))}"
                             },
                         ),
                 )

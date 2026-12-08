@@ -23,6 +23,7 @@ import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -40,6 +41,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
@@ -499,18 +501,27 @@ fun SavedSpeakers(compact: Boolean, onClose: () -> Unit) {
                 }
             }
         }
-    if (compact)
+    if (compact) {
+        val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        // the sheet opened at the height of what it had then: the people listed
+        // while it was still rising, or a person's voices in their place, ran
+        // past the screen's foot with Close (the Android sweep, 2026-12-07), so
+        // it is raised again to its content's height whenever that changes
+        var tall by remember { mutableStateOf(0) }
+        LaunchedEffect(tall) {
+            if (tall > 0 && sheet.targetValue != SheetValue.Hidden) sheet.show()
+        }
         ModalBottomSheet(
             onDismissRequest = onClose,
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            sheetState = sheet,
             containerColor = p.ground,
             contentColor = p.ink,
             scrimColor = p.scrim,
             dragHandle = { BottomSheetDefaults.DragHandle(color = p.inkMuted) },
         ) {
-            panel(0.dp, 16.dp)
+            Box(Modifier.onSizeChanged { tall = it.height }) { panel(0.dp, 16.dp) }
         }
-    else
+    } else
         Modal(onClose) {
             Box(Modifier.widthIn(max = 440.dp.withText()).fillMaxWidth().floating()) {
                 panel(24.dp, 24.dp)

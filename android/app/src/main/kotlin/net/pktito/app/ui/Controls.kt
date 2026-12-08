@@ -83,6 +83,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.coerceAtMost
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.offset
@@ -606,8 +607,15 @@ fun Menu(
         shadowElevation = 12.dp,
         border = BorderStroke(1.dp, p.menuEdge),
     ) {
+        // never wider than the screen less its 16 dp edges: a long name, or the
+        // wide times menu, had it flush with both sides (the Android sweep,
+        // 2026-12-07)
+        val room = LocalConfiguration.current.screenWidthDp.dp - 32.dp
         Column(
-            Modifier.widthIn(min = 240.dp, max = if (wide) 480.dp else 420.dp)
+            Modifier.widthIn(
+                    min = 240.dp.coerceAtMost(room),
+                    max = minOf(if (wide) 480.dp else 420.dp, room),
+                )
                 .padding(horizontal = 6.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {

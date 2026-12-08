@@ -56,6 +56,7 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -456,7 +457,12 @@ private fun Time(text: String, base: Timebase, now: Double, onBase: (Timebase) -
             text,
             style = Tstamp,
             color = p.termInk,
+            // "Recognizing speakers…" in the time's place: wrapped at 2.0x text
+            // and cut to its first line, it read "Recognizing" (the Android
+            // sweep, 2026-12-07); on one line it ends in an ellipsis
             maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
             modifier =
                 Modifier.bleed(6.dp, 6.dp)
                     .control(
