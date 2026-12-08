@@ -121,6 +121,10 @@ final class Finder {
     /// (findIn); 0 for none
     var who = 0
     var open = false
+    /// Find's field has the keyboard (FindField's focus): the header and the
+    /// strip make room for it, not for another field's, as the speaker's
+    /// card's (Work, makesRoom)
+    var typing = false
     /// only the sentences found shown (shownRows; app.js, applyOnly): off by
     /// default, and off again once the search is let go
     var only = false
@@ -291,6 +295,8 @@ struct FindField: View {
                 .font(PkType.ui.font(14))
                 .foregroundStyle(Pk.ink)
                 .focused($typing)
+                .onChange(of: typing, initial: true) { _, now in finder.typing = now }
+                .onDisappear { finder.typing = false }
                 .submitLabel(.search)
                 .onSubmit { finder.step(hits, 1, seek: seek) }
                 .autocorrectionDisabled()

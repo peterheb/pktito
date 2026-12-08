@@ -283,8 +283,12 @@ struct Work: View {
     /// over the rows, the rows would keep less than `least`. Reckoned from
     /// their height as last shown, so that making room doesn't undo itself;
     /// a hardware keyboard's bar leaves the room it finds.
+    /// Only for Find's keyboard: the speaker's card's had the header and
+    /// the strip give way at AX2 and Find's line stand in their place (the
+    /// iOS sweep, 2026-12-07).
     private func makesRoom(review: Bool, rows: [Segment]) -> Bool {
-        review && !rows.isEmpty && whole > height && height - above - 16 < least
+        review && AppState.shared.finder.typing && !rows.isEmpty && whole > height
+            && height - above - 16 < least
     }
 
     /// The speakers' switch on the line under the strip, where the build
@@ -584,10 +588,19 @@ struct FindLine: View {
                 }
                 if let o, inline { onlySwitch(o) }
             }
+            // one line where both fit, else the switch under the speaker found:
+            // at AX2 the line ran off both of the screen's sides (the iOS
+            // sweep, 2026-12-07)
             if let o, !inline {
-                HStack(spacing: 12) {
-                    if let people, f.who != 0 { WhoBadge(people: people, finder: f) }
-                    onlySwitch(o)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        if let people, f.who != 0 { WhoBadge(people: people, finder: f) }
+                        onlySwitch(o)
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let people, f.who != 0 { WhoBadge(people: people, finder: f) }
+                        onlySwitch(o)
+                    }
                 }
             }
         }

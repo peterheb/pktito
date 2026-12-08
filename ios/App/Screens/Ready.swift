@@ -37,29 +37,44 @@ private struct TellApart: View {
     var spread = false
 
     var body: some View {
+        if Speakers.shared.offer != nil {
+            // in the zone as wide as its words where they fit on their lines,
+            // else as wide as the zone, the words wrapping: kept to their
+            // width at AX2 it pushed the screen past the phone's right edge
+            // (the iOS sweep, 2026-12-07)
+            if spread {
+                row(hugs: false)
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    row(hugs: true)
+                    row(hugs: false)
+                }
+            }
+        }
+    }
+
+    private func row(hugs: Bool) -> some View {
         let spk = Speakers.shared
         let d = Downloads.shared
-        if spk.offer != nil {
-            Toggle(
-                isOn: Binding(get: { spk.on }, set: { AppState.shared.switchSpeakers($0) })
-            ) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L("speakers_tell_apart"))
-                        .font(PkType.ui.font)
-                        .foregroundStyle(Pk.ink)
-                    Text(L("speakers_tell_apart_note"))
-                        .font(PkType.small.font)
-                        .foregroundStyle(Pk.inkMuted)
-                }
-                .fixedSize(horizontal: !spread, vertical: true)
-                .frame(maxWidth: spread ? .infinity : nil, alignment: .leading)
-                // 16 to the switch, as Android's row has
-                .padding(.trailing, 8)
+        return Toggle(
+            isOn: Binding(get: { spk.on }, set: { AppState.shared.switchSpeakers($0) })
+        ) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L("speakers_tell_apart"))
+                    .font(PkType.ui.font)
+                    .foregroundStyle(Pk.ink)
+                Text(L("speakers_tell_apart_note"))
+                    .font(PkType.small.font)
+                    .foregroundStyle(Pk.inkMuted)
             }
-            .tint(Pk.plume)
-            .fixedSize(horizontal: !spread, vertical: false)
-            .disabled(d.speakers && d.state?.step != .failed)
+            .fixedSize(horizontal: hugs, vertical: true)
+            .frame(maxWidth: hugs ? nil : .infinity, alignment: .leading)
+            // 16 to the switch, as Android's row has
+            .padding(.trailing, 8)
         }
+        .tint(Pk.plume)
+        .fixedSize(horizontal: hugs, vertical: false)
+        .disabled(d.speakers && d.state?.step != .failed)
     }
 }
 
@@ -236,15 +251,23 @@ private struct RecentList: View {
                 Text(L("recent_title")).pk(PkType.ui).foregroundStyle(Pk.ink)
                 Spacer()
                 if !items.isEmpty {
-                    Button(L("recent_clear")) { asking = true }
-                        .font(PkType.ui.font(13))
-                        .foregroundStyle(Pk.inkMuted)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 11)
-                        .padding(.horizontal, -8)
-                        .padding(.vertical, -11)
-                        .accessibilityLabel(L("recent_clear_label"))
-                        .disabled(t.running)
+                    // 44 pt to the finger inside the button, its words where they
+                    // were: padded outside it, the target stayed 32x14 (the iOS
+                    // sweep, 2026-12-07)
+                    Button {
+                        asking = true
+                    } label: {
+                        Text(L("recent_clear"))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 15)
+                            .contentShape(Rectangle())
+                    }
+                    .font(PkType.ui.font(13))
+                    .foregroundStyle(Pk.inkMuted)
+                    .padding(.horizontal, -8)
+                    .padding(.vertical, -15)
+                    .accessibilityLabel(L("recent_clear_label"))
+                    .disabled(t.running)
                 }
             }
             .padding(.horizontal, 12)

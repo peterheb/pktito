@@ -443,24 +443,14 @@ private struct TimeMenu: View {
         let base = s.base.with(duration: t.duration, video: t.fps)
         let now = Player.shared.position
         Menu {
-            Button {
-                s.base.frames = false
-            } label: {
-                if !base.frames {
-                    Label(L("times_seconds"), systemImage: "checkmark")
-                } else {
-                    Text(L("times_seconds"))
-                }
+            // toggles, as the model menu's (Setup): a checkmark label lost its
+            // check at AX sizes (the iOS sweep, 2026-12-07)
+            Toggle(isOn: Binding(get: { !base.frames }, set: { if $0 { s.base.frames = false } })) {
+                Text(L("times_seconds"))
                 Text(stamp(now, base.duration))
             }
-            Button {
-                s.base.frames = true
-            } label: {
-                if base.frames {
-                    Label(L("times_frames"), systemImage: "checkmark")
-                } else {
-                    Text(L("times_frames"))
-                }
+            Toggle(isOn: Binding(get: { base.frames }, set: { if $0 { s.base.frames = true } })) {
+                Text(L("times_frames"))
                 Text(
                     L(
                         base.own ? "times_frames_at_video" : "times_frames_at",

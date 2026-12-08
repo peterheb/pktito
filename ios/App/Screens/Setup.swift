@@ -639,21 +639,26 @@ struct ModelMenu: View {
         Menu {
             ForEach(m.offers) { o in
                 let on = m.own == nil && o.name == m.model
-                Button {
-                    guard !on else { return }
-                    if o.have {
-                        Models.shared.use(o.name)
-                        Transcriber.shared.prepare()
-                        AppState.shared.say(L("models_using", label(o.key)))
-                    } else {
-                        Downloads.shared.start(o)
-                    }
-                } label: {
-                    if on {
-                        Label(label(o.key), systemImage: "checkmark")
-                    } else {
-                        Text(label(o.key))
-                    }
+                // a toggle, as the speakers' menu has (Who, WhoItems): the
+                // chosen one's check in the menu's own column, at every text
+                // size; a checkmark label indented it 36 pt, and at AX sizes
+                // iOS drops a label's icon, which left none chosen (the iOS
+                // sweep, 2026-12-07)
+                Toggle(
+                    isOn: Binding(
+                        get: { on },
+                        set: { _ in
+                            guard !on else { return }
+                            if o.have {
+                                Models.shared.use(o.name)
+                                Transcriber.shared.prepare()
+                                AppState.shared.say(L("models_using", label(o.key)))
+                            } else {
+                                Downloads.shared.start(o)
+                            }
+                        })
+                ) {
+                    Text(label(o.key))
                     // a retired model in use is its successor's row, and is here
                     Text(
                         about(o.key) + dot
@@ -662,7 +667,7 @@ struct ModelMenu: View {
                 }
             }
             if let own = m.own {
-                Label(own.lastPathComponent, systemImage: "checkmark")
+                Toggle(own.lastPathComponent, isOn: .constant(true))
             }
             Divider()
             Button(L("models_open_file")) { AppState.shared.pick = .model }
