@@ -47,7 +47,7 @@ android {
         // untrusted_app_34, which its SELinux policy leaves out, and so
         // reaches no NPU there (2026-11-03)
         targetSdk = 37
-        versionCode = 13
+        versionCode = 14
         versionName = "0.9.9"
         // the two native.sh builds the library for: without this AndroidX's
         // graphics-path library (Compose's) brought armeabi-v7a and x86 too,
