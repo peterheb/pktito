@@ -125,6 +125,12 @@ pub struct Entry {
     /// Where its error rate in each language is, for a model of several:
     /// the window links to it under their list; "" for none.
     pub accuracy: &'static str,
+    /// The error rate it was measured at in a language, a fraction
+    /// (models.json's measured; 0.0192 is 1.92%), and the day or month its
+    /// vendor published it, "" for none written: what editions::best_for
+    /// picks the model for a language by.
+    pub measured: &'static [(&'static str, f64)],
+    pub released: &'static str,
     /// The ways to run it (editions::Edition): the CPU's, its whole .pkf,
     /// first, and one for each NPU it has an encoder for.
     pub editions: &'static [Edition],
@@ -311,6 +317,8 @@ pub const CATALOG: &[Entry] = &[
         about: "English only",
         languages: PARAKEET_TDT_0_6B_V2_LANGUAGES,
         accuracy: "",
+        measured: PARAKEET_TDT_0_6B_V2_MEASURED,
+        released: PARAKEET_TDT_0_6B_V2_RELEASED,
         editions: PARAKEET_TDT_0_6B_V2,
     },
     Entry {
@@ -321,6 +329,8 @@ pub const CATALOG: &[Entry] = &[
         languages: PARAKEET_ULTRA_LANGUAGES,
         // the model card's table of each language's word error rate
         accuracy: "https://huggingface.co/moondream/parakeet-ultra#fleurs",
+        measured: PARAKEET_ULTRA_MEASURED,
+        released: PARAKEET_ULTRA_RELEASED,
         editions: PARAKEET_ULTRA,
     },
 ];
@@ -344,6 +354,8 @@ pub const RETIRED: &[Retired] = &[Retired {
         about: "the earlier Multilingual",
         languages: PARAKEET_TDT_0_6B_V3_LANGUAGES,
         accuracy: "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3#multilingual-asr",
+        measured: PARAKEET_TDT_0_6B_V3_MEASURED,
+        released: PARAKEET_TDT_0_6B_V3_RELEASED,
         editions: PARAKEET_TDT_0_6B_V3,
     },
     by: "parakeet-ultra",

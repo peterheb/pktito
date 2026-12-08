@@ -278,9 +278,33 @@ fn offered(src: &str, v: &serde_json::Value, engine: [u64; 3], rs: &mut String) 
                     .collect()
             })
             .unwrap_or_default();
+        // its rows, a language's error rate as a fraction, and its release:
+        // what editions::best_for picks a model by
+        let measured: Vec<String> = m
+            .get("measured")
+            .and_then(Value::as_object)
+            .map(|rows| {
+                rows.iter()
+                    .map(|(lang, row)| {
+                        let rate = row
+                            .get("wer")
+                            .or(row.get("cer"))
+                            .and_then(Value::as_f64)
+                            .unwrap_or_else(|| panic!("{src}: {name}'s rate for {lang}"));
+                        format!("({lang:?}, {rate:?})")
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let released = m
+            .get("released")
+            .map_or(String::new(), |r| s(r, "a release"));
         let _ = writeln!(
             rs,
-            "];\npub const {upper}_LANGUAGES: &[&str] = &{languages:?};\n"
+            "];\npub const {upper}_LANGUAGES: &[&str] = &{languages:?};\n\
+             pub const {upper}_MEASURED: &[(&str, f64)] = &[{}];\n\
+             pub const {upper}_RELEASED: &str = {released:?};\n",
+            measured.join(", ")
         );
         names.push(name);
     }
@@ -436,7 +460,8 @@ fn diarizer(
 /// pktito's made-up catalog for the rules (tests/editions-rules.json),
 /// through offered as models.json goes: what the app offers of it, for the
 /// test that holds the app to tests/editions-rules.tsv (editions.rs),
-/// RULES, each model it offers with its editions
+/// RULES, each model it offers with its editions, languages, rows and
+/// release
 fn rules(json: &Path, engine: [u64; 3], out: &Path) {
     let text = std::fs::read_to_string(json).expect("pktito's tests/editions-rules.json");
     let v: serde_json::Value =
@@ -447,9 +472,16 @@ fn rules(json: &Path, engine: [u64; 3], out: &Path) {
         "// build.rs's, from pktito's tests/editions-rules.json: change that, not this\n"
     );
     let names = offered("tests/editions-rules.json", &v, engine, &mut rs);
-    let _ = writeln!(rs, "pub const RULES: &[(&str, &[Edition])] = &[");
+    let _ = writeln!(
+        rs,
+        "pub const RULES: &[(&str, &[Edition], &[&str], &[(&str, f64)], &str)] = &["
+    );
     for n in &names {
-        let _ = writeln!(rs, "    ({n:?}, {}),", ident(n));
+        let u = ident(n);
+        let _ = writeln!(
+            rs,
+            "    ({n:?}, {u}, {u}_LANGUAGES, {u}_MEASURED, {u}_RELEASED),"
+        );
     }
     let _ = writeln!(rs, "];");
     std::fs::write(out, rs).expect("OUT_DIR/rules.rs");

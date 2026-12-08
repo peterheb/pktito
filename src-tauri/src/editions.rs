@@ -334,6 +334,83 @@ fn best(e: &Entry, d: &Device, allowed: impl Fn(&Edition) -> bool) -> &'static E
     top.map(|(ed, _)| ed).unwrap_or(e.cpu())
 }
 
+/// Error rates closer than this are one rate to best_for: 0.1 point,
+/// pktito's ED_BEST_SPREAD (core/editions.h says where it is from).
+pub const BEST_SPREAD: f64 = 0.001;
+
+/// Whether a model released at a came after one released at b: 1, -1 for
+/// before, 0 where they cannot be told apart. A model with no date ("") is
+/// before any with one; a month and a day in it ("2025-08", "2025-08-14")
+/// are not told apart.
+fn newer(a: &str, b: &str) -> i8 {
+    if a.is_empty() || b.is_empty() {
+        return i8::from(!a.is_empty()) - i8::from(!b.is_empty());
+    }
+    let n = a.len().min(b.len());
+    match a.as_bytes()[..n].cmp(&b.as_bytes()[..n]) {
+        std::cmp::Ordering::Greater => 1,
+        std::cmp::Ordering::Less => -1,
+        std::cmp::Ordering::Equal => 0,
+    }
+}
+
+/// The model of a catalog for a language on this device, pktito's ed_best
+/// (core/editions.c), which the tests hold this to by pktito's own tables:
+/// of the models that list the language, the lowest measured error rate;
+/// of those within BEST_SPREAD of it, the smallest download (the files of
+/// the edition the device runs), then the lower rate, then the first. Where
+/// none has a rate for the language: the one that lists the most
+/// languages, then the latest released, then the smallest download, then
+/// the first. None where no model lists it.
+pub fn best_for<'a>(
+    catalog: &'a [Entry],
+    language: &str,
+    d: &Device,
+    r: &Refusals,
+) -> Option<&'a Entry> {
+    let lists = |e: &Entry| e.languages.contains(&language);
+    let rate = |e: &Entry| {
+        e.measured
+            .iter()
+            .find(|(l, _)| *l == language)
+            .map(|&(_, rate)| rate)
+    };
+    let download = |e: &Entry| {
+        let ed = choose(e, d, r);
+        ed.model.bytes + ed.encoder.as_ref().map_or(0, |p| p.bytes)
+    };
+    // the lowest rate, for the spread to be from
+    let low = catalog
+        .iter()
+        .filter(|e| lists(e))
+        .filter_map(rate)
+        .min_by(f64::total_cmp);
+    let mut best: Option<(&Entry, u64, f64)> = None;
+    for e in catalog.iter().filter(|e| lists(e)) {
+        let bytes = download(e);
+        let take = match (low, best) {
+            // by the rates
+            (Some(low), _) => match rate(e) {
+                Some(mine) if mine <= low + BEST_SPREAD => {
+                    best.is_none_or(|(_, b, theirs)| bytes < b || (bytes == b && mine < theirs))
+                }
+                _ => false,
+            },
+            // by what the models say of themselves
+            (None, None) => true,
+            (None, Some((top, b, _))) => {
+                let (mine, theirs) = (e.languages.len(), top.languages.len());
+                let later = newer(e.released, top.released);
+                mine > theirs || (mine == theirs && (later > 0 || (later == 0 && bytes < b)))
+            }
+        };
+        if take {
+            best = Some((e, bytes, rate(e).unwrap_or(0.0)));
+        }
+    }
+    best.map(|(e, _, _)| e)
+}
+
 /// How a file of the catalog's stands in the models folder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Have {
@@ -941,6 +1018,12 @@ mod tests {
     /// the rules, tests/editions-rules.json
     const RULES_TABLE: &str = include_str!("../../vendor/pktito/tests/editions-rules.tsv");
 
+    /// The model pktito's ed_best gives for a language on a device, of the
+    /// catalog and of the made-up one: pktito's tests/best.tsv and
+    /// tests/best-rules.tsv
+    const BEST_TABLE: &str = include_str!("../../vendor/pktito/tests/best.tsv");
+    const BEST_RULES_TABLE: &str = include_str!("../../vendor/pktito/tests/best-rules.tsv");
+
     /// What build.rs makes of the made-up catalog, by the rules that make
     /// the app's of models.json: RULES, the models it offers, with their
     /// editions
@@ -1068,19 +1151,72 @@ mod tests {
     /// its graph; and a preview model, whole
     #[test]
     fn held_back_editions_are_never_chosen() {
-        let catalog: Vec<Entry> = rules::RULES
+        holds_to(RULES_TABLE, &rules_catalog());
+    }
+
+    /// The made-up catalog as the app's entries
+    fn rules_catalog() -> Vec<Entry> {
+        rules::RULES
             .iter()
-            .map(|&(name, editions)| Entry {
+            .map(|&(name, editions, languages, measured, released)| Entry {
                 name,
                 key: name,
                 label: name,
                 about: "",
-                languages: &[],
+                languages,
                 accuracy: "",
+                measured,
+                released,
                 editions,
             })
-            .collect();
-        holds_to(RULES_TABLE, &catalog);
+            .collect()
+    }
+
+    /// The model for a language, on the device of each row of a table of
+    /// pktito's that its editioncheck holds ed_best to: language, system,
+    /// os, qnn, and the model, "-" for none
+    fn best_holds_to(tsv: &str, catalog: &[Entry]) {
+        let mut rows = tsv.lines().filter(|l| !l.is_empty() && !l.starts_with('#'));
+        assert_eq!(
+            rows.next().expect("a best table's header"),
+            "language\tsystem\tos\tqnn\tmodel"
+        );
+        let mut n = 0;
+        for l in rows {
+            let f: Vec<&str> = l.split('\t').collect();
+            assert_eq!(f.len(), 5, "{l}");
+            let (major, minor) = f[2].split_once('.').expect("an os, major.minor");
+            let d = device(
+                f[1],
+                (major.parse().unwrap(), minor.parse().unwrap()),
+                (f[3] != "-").then_some(f[3]),
+            );
+            let got = best_for(catalog, f[0], &d, &Refusals::default()).map_or("-", |e| e.name);
+            assert_eq!(got, f[4], "{l}");
+            n += 1;
+        }
+        assert!(n > 0);
+    }
+
+    /// The app picks the model for a language that pktito does: on the
+    /// catalog (tests/best.tsv) and on the made-up one, whose rows are a
+    /// clause of the rule each (tests/best-rules.tsv)
+    #[test]
+    fn the_best_model_for_a_language_is_pktitos() {
+        best_holds_to(BEST_TABLE, CATALOG);
+        best_holds_to(BEST_RULES_TABLE, &rules_catalog());
+    }
+
+    /// A release with no date is before any; a month and a day in it are
+    /// not told apart
+    #[test]
+    fn a_later_release_is_told_by_its_date() {
+        assert_eq!(newer("2026-09-23", "2025-08-14"), 1);
+        assert_eq!(newer("2025-08-14", "2026-09"), -1);
+        assert_eq!(newer("2025-08", "2025-08-14"), 0);
+        assert_eq!(newer("2025-08", ""), 1);
+        assert_eq!(newer("", "2025-08"), -1);
+        assert_eq!(newer("", ""), 0);
     }
 
     /// A refusal holds for its device's here and its encoder: another app,
