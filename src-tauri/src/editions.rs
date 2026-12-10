@@ -369,17 +369,25 @@ pub enum Pick {
 }
 
 /// The model of a catalog for a language on this device, pktito's ed_best
-/// (core/editions.c), which the tests hold this to by pktito's own tables:
-/// the default tier's best (best_of), unless the fill tier's has a rate
-/// for the language lower than the default's; where no default model lists
-/// it, the fill tier's, else the manual tier's. None where no model lists
-/// it.
+/// (core/editions.c), which the tests hold this to by pktito's own tables.
+/// First the model PickBench's measured table starts this class of device
+/// on (models.json's picks: a phone is Android or iOS, the rest are
+/// computers; English is Cohere nano's, 2026-12-10, its errors 1.12 times
+/// the best model's per kind of recording against Parakeet v2's 1.37).
+/// Where the table has no row: the default tier's best (best_of), unless
+/// the fill tier's has a rate for the language lower than the default's;
+/// where no default model lists it, the fill tier's, else the manual
+/// tier's. None where no model lists it.
 pub fn best_for<'a>(
     catalog: &'a [Entry],
     language: &str,
     d: &Device,
     r: &Refusals,
 ) -> Option<&'a Entry> {
+    let class = usize::from(matches!(d.system.as_str(), "android" | "ios"));
+    if let Some(e) = catalog.iter().find(|e| e.picked[class].contains(&language)) {
+        return Some(e);
+    }
     let def = best_of(catalog, Pick::Default, language, d, r);
     let fill = best_of(catalog, Pick::Fill, language, d, r);
     let Some(def) = def else {
@@ -1198,7 +1206,7 @@ mod tests {
         rules::RULES
             .iter()
             .map(
-                |&(name, editions, languages, measured, released, pick)| Entry {
+                |&(name, editions, languages, measured, released, pick, picked)| Entry {
                     name,
                     key: name,
                     label: name,
@@ -1208,6 +1216,7 @@ mod tests {
                     measured,
                     released,
                     pick,
+                    picked,
                     editions,
                 },
             )

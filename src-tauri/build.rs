@@ -312,13 +312,30 @@ fn offered(src: &str, v: &serde_json::Value, engine: [u64; 3], rs: &mut String) 
             Some("manual") => "Pick::Manual",
             Some(p) => panic!("{src}: {name} is picked as {p:?}, which the app doesn't know"),
         };
+        // the languages PickBench's table picks it for, on a computer and on
+        // a phone (models.json's picks; pktito's tools/catalog.py checks
+        // each names a model that lists the language): best_for's first answer
+        let picked = |class: &str| -> Vec<String> {
+            v.get("picks")
+                .and_then(Value::as_object)
+                .map(|p| {
+                    p.iter()
+                        .filter(|(_, row)| row.get(class).and_then(Value::as_str) == Some(&name))
+                        .map(|(lang, _)| lang.clone())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
         let _ = writeln!(
             rs,
             "];\npub const {upper}_LANGUAGES: &[&str] = &{languages:?};\n\
              pub const {upper}_MEASURED: &[(&str, f64)] = &[{}];\n\
              pub const {upper}_RELEASED: &str = {released:?};\n\
-             pub const {upper}_PICK: Pick = {pick};\n",
-            measured.join(", ")
+             pub const {upper}_PICK: Pick = {pick};\n\
+             pub const {upper}_PICKED: [&[&str]; 2] = [&{:?}, &{:?}];\n",
+            measured.join(", "),
+            picked("computer"),
+            picked("phone"),
         );
         names.push(name);
     }
@@ -488,13 +505,13 @@ fn rules(json: &Path, engine: [u64; 3], out: &Path) {
     let names = offered("tests/editions-rules.json", &v, engine, &mut rs);
     let _ = writeln!(
         rs,
-        "pub const RULES: &[(&str, &[Edition], &[&str], &[(&str, f64)], &str, Pick)] = &["
+        "pub const RULES: &[(&str, &[Edition], &[&str], &[(&str, f64)], &str, Pick, [&[&str]; 2])] = &["
     );
     for n in &names {
         let u = ident(n);
         let _ = writeln!(
             rs,
-            "    ({n:?}, {u}, {u}_LANGUAGES, {u}_MEASURED, {u}_RELEASED, {u}_PICK),"
+            "    ({n:?}, {u}, {u}_LANGUAGES, {u}_MEASURED, {u}_RELEASED, {u}_PICK, {u}_PICKED),"
         );
     }
     let _ = writeln!(rs, "];");

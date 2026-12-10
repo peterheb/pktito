@@ -133,6 +133,10 @@ pub struct Entry {
     pub released: &'static str,
     /// Which of best_for's tiers picks it (models.json's pick)
     pub pick: Pick,
+    /// The languages PickBench's measured table starts a computer ([0])
+    /// and a phone ([1]) on it (models.json's picks): best_for's first
+    /// answer, before the tiers.
+    pub picked: [&'static [&'static str]; 2],
     /// The ways to run it (editions::Edition): the CPU's, its whole .pkf,
     /// first, and one for each NPU it has an encoder for.
     pub editions: &'static [Edition],
@@ -328,6 +332,7 @@ pub const CATALOG: &[Entry] = &[
         measured: PARAKEET_TDT_0_6B_V2_MEASURED,
         released: PARAKEET_TDT_0_6B_V2_RELEASED,
         pick: PARAKEET_TDT_0_6B_V2_PICK,
+        picked: PARAKEET_TDT_0_6B_V2_PICKED,
         editions: PARAKEET_TDT_0_6B_V2,
     },
     Entry {
@@ -341,6 +346,7 @@ pub const CATALOG: &[Entry] = &[
         measured: PARAKEET_ULTRA_MEASURED,
         released: PARAKEET_ULTRA_RELEASED,
         pick: PARAKEET_ULTRA_PICK,
+        picked: PARAKEET_ULTRA_PICKED,
         editions: PARAKEET_ULTRA,
     },
     Entry {
@@ -353,6 +359,7 @@ pub const CATALOG: &[Entry] = &[
         measured: COHERE_TRANSCRIBE_2_0_NANO_MEASURED,
         released: COHERE_TRANSCRIBE_2_0_NANO_RELEASED,
         pick: COHERE_TRANSCRIBE_2_0_NANO_PICK,
+        picked: COHERE_TRANSCRIBE_2_0_NANO_PICKED,
         editions: COHERE_TRANSCRIBE_2_0_NANO,
     },
     Entry {
@@ -365,6 +372,7 @@ pub const CATALOG: &[Entry] = &[
         measured: COHERE_TRANSCRIBE_2_0_MEASURED,
         released: COHERE_TRANSCRIBE_2_0_RELEASED,
         pick: COHERE_TRANSCRIBE_2_0_PICK,
+        picked: COHERE_TRANSCRIBE_2_0_PICKED,
         editions: COHERE_TRANSCRIBE_2_0,
     },
 ];
@@ -391,6 +399,7 @@ pub const RETIRED: &[Retired] = &[Retired {
         measured: PARAKEET_TDT_0_6B_V3_MEASURED,
         released: PARAKEET_TDT_0_6B_V3_RELEASED,
         pick: PARAKEET_TDT_0_6B_V3_PICK,
+        picked: PARAKEET_TDT_0_6B_V3_PICKED,
         editions: PARAKEET_TDT_0_6B_V3,
     },
     by: "parakeet-ultra",
