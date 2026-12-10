@@ -69,7 +69,19 @@ pub struct Device {
     /// core only compares it.
     #[serde(default)]
     pub here: String,
+    /// Logical CPUs, 0 for not known: a computer under SMALL_CORES with no
+    /// GPU and only the CPU edition of its pick starts on a phone's pick.
+    #[serde(default)]
+    pub cores: u32,
+    /// A transcriber left to choose runs on the GPU (pk_gpu_info.asr).
+    #[serde(default)]
+    pub gpu: bool,
 }
+
+/// pktito's ED_SMALL_CORES: a computer with fewer logical CPUs than this, no
+/// GPU a transcriber runs on and only the CPU edition of its pick starts on
+/// the phone's pick, the smaller model (core/editions.h says why).
+pub const SMALL_CORES: u32 = 8;
 
 impl Device {
     /// This computer, for the window and pktito-cli: asked once.
@@ -78,6 +90,7 @@ impl Device {
         THIS.get_or_init(|| {
             let system = std::env::consts::OS.to_string();
             let os = os_version();
+            let cores = std::thread::available_parallelism().map_or(0, |n| n.get() as u32);
             Device {
                 here: format!(
                     "{system} {}.{} {}{}",
@@ -89,6 +102,10 @@ impl Device {
                 system,
                 os,
                 qnn: model::chip().map(str::to_string),
+                cores,
+                // pktito's GPU probe (0.35-0.39 s on a GB10) only where the
+                // answer can change a pick
+                gpu: cores > 0 && cores < SMALL_CORES && crate::pktito::gpu().asr,
             }
         })
     }
@@ -384,9 +401,17 @@ pub fn best_for<'a>(
     d: &Device,
     r: &Refusals,
 ) -> Option<&'a Entry> {
-    let class = usize::from(matches!(d.system.as_str(), "android" | "ios"));
-    if let Some(e) = catalog.iter().find(|e| e.picked[class].contains(&language)) {
-        return Some(e);
+    let picked = |class: usize| catalog.iter().find(|e| e.picked[class].contains(&language));
+    if matches!(d.system.as_str(), "android" | "ios") {
+        if let Some(e) = picked(1) {
+            return Some(e);
+        }
+    } else if let Some(e) = picked(0) {
+        let small = d.cores > 0
+            && d.cores < SMALL_CORES
+            && !d.gpu
+            && matches!(choose(e, d, r).runtime, Runtime::Cpu);
+        return Some(if small { picked(1).unwrap_or(e) } else { e });
     }
     let def = best_of(catalog, Pick::Default, language, d, r);
     let fill = best_of(catalog, Pick::Fill, language, d, r);
@@ -1050,6 +1075,8 @@ mod tests {
             os,
             qnn: qnn.map(str::to_string),
             here: format!("{system} test"),
+            cores: 0,
+            gpu: false,
         }
     }
 
@@ -1225,25 +1252,30 @@ mod tests {
 
     /// The model for a language, on the device of each row of a table of
     /// pktito's that its editioncheck holds ed_best to: language, system,
-    /// os, qnn, and the model, "-" for none
+    /// os, qnn, cores ("-" not known), gpu ("gpu" or "-"), and the model,
+    /// "-" for none
     fn best_holds_to(tsv: &str, catalog: &[Entry]) {
         let mut rows = tsv.lines().filter(|l| !l.is_empty() && !l.starts_with('#'));
         assert_eq!(
             rows.next().expect("a best table's header"),
-            "language\tsystem\tos\tqnn\tmodel"
+            "language\tsystem\tos\tqnn\tcores\tgpu\tmodel"
         );
         let mut n = 0;
         for l in rows {
             let f: Vec<&str> = l.split('\t').collect();
-            assert_eq!(f.len(), 5, "{l}");
+            assert_eq!(f.len(), 7, "{l}");
             let (major, minor) = f[2].split_once('.').expect("an os, major.minor");
-            let d = device(
-                f[1],
-                (major.parse().unwrap(), minor.parse().unwrap()),
-                (f[3] != "-").then_some(f[3]),
-            );
+            let d = Device {
+                cores: f[4].parse().unwrap_or(0),
+                gpu: f[5] == "gpu",
+                ..device(
+                    f[1],
+                    (major.parse().unwrap(), minor.parse().unwrap()),
+                    (f[3] != "-").then_some(f[3]),
+                )
+            };
             let got = best_for(catalog, f[0], &d, &Refusals::default()).map_or("-", |e| e.name);
-            assert_eq!(got, f[4], "{l}");
+            assert_eq!(got, f[6], "{l}");
             n += 1;
         }
         assert!(n > 0);
