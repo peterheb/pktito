@@ -44,9 +44,10 @@ for b in "$src"/backend/*/; do
   cp "$b"*.c "$dst/backend/$name/"
 done
 cp "$src/models.json" "$dst/models.json"
-cp "$src/tests/editions.tsv" "$src/tests/editions-rules.json" "$src/tests/editions-rules.tsv" "$dst/tests/"
+cp "$src/tests/editions.tsv" "$src/tests/editions-rules.json" "$src/tests/editions-rules.tsv" \
+  "$src/tests/best.tsv" "$src/tests/best-rules.tsv" "$dst/tests/"
 cp "$src/LICENSE" "$dst/LICENSE"
 commit=$(git -C "$src" rev-parse --short HEAD 2>/dev/null || echo unknown)
-dirty=$(git -C "$src" status --porcelain -- core backend npu gpu models.json tests/editions.tsv tests/editions-rules.json tests/editions-rules.tsv 2>/dev/null | head -1)
+dirty=$(git -C "$src" status --porcelain -- core backend npu gpu models.json tests/editions.tsv tests/editions-rules.json tests/editions-rules.tsv tests/best.tsv tests/best-rules.tsv 2>/dev/null | head -1)
 printf 'pktito %s%s, copied %s from %s\n' "$commit" "${dirty:+ (with uncommitted changes)}" "$(date -u +%Y-%m-%d)" "$src" > "$dst/VENDORED"
 echo "vendored pktito $commit into ${2:-vendor/pktito}"

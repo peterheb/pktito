@@ -6,7 +6,7 @@
 //! local server while testing). Which of a model's editions runs here, and
 //! what Manage models offers, is editions.rs's.
 
-use crate::editions::{self, Device, Edition, Refusals, Runtime};
+use crate::editions::{self, Device, Edition, Pick, Refusals, Runtime};
 use crate::strings::Problem;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -131,6 +131,8 @@ pub struct Entry {
     /// picks the model for a language by.
     pub measured: &'static [(&'static str, f64)],
     pub released: &'static str,
+    /// Which of best_for's tiers picks it (models.json's pick)
+    pub pick: Pick,
     /// The ways to run it (editions::Edition): the CPU's, its whole .pkf,
     /// first, and one for each NPU it has an encoder for.
     pub editions: &'static [Edition],
@@ -309,6 +311,12 @@ include!(concat!(env!("OUT_DIR"), "/catalog.rs"));
 /// long recordings 18% below v3's with the retry on (pktito's PKT-47, Studio,
 /// 2026-11-17). English stays v2, which is ahead of Ultra on LibriSpeech
 /// (1.51% to 1.82%).
+///
+/// Cohere Transcribe 2 from 1.0: nano fills the languages where it
+/// measures lower than the default's (FLEURS dev: de el es fr it nl pl pt),
+/// and those no Parakeet speaks (ar ja ko vi zh); English stays v2 (1.92%
+/// to nano's 1.96% on LibriSpeech test-clean). The 2B is chosen by hand
+/// alone (models.json's pick; pktito's core/editions.h has the rows).
 pub const CATALOG: &[Entry] = &[
     Entry {
         name: "parakeet-tdt-0.6b-v2",
@@ -319,6 +327,7 @@ pub const CATALOG: &[Entry] = &[
         accuracy: "",
         measured: PARAKEET_TDT_0_6B_V2_MEASURED,
         released: PARAKEET_TDT_0_6B_V2_RELEASED,
+        pick: PARAKEET_TDT_0_6B_V2_PICK,
         editions: PARAKEET_TDT_0_6B_V2,
     },
     Entry {
@@ -331,7 +340,32 @@ pub const CATALOG: &[Entry] = &[
         accuracy: "https://huggingface.co/moondream/parakeet-ultra#fleurs",
         measured: PARAKEET_ULTRA_MEASURED,
         released: PARAKEET_ULTRA_RELEASED,
+        pick: PARAKEET_ULTRA_PICK,
         editions: PARAKEET_ULTRA,
+    },
+    Entry {
+        name: "cohere-transcribe-2.0-nano",
+        key: "cohere-nano",
+        label: "Cohere nano",
+        about: "14 languages, Chinese, Japanese, Korean and Arabic among them",
+        languages: COHERE_TRANSCRIBE_2_0_NANO_LANGUAGES,
+        accuracy: "",
+        measured: COHERE_TRANSCRIBE_2_0_NANO_MEASURED,
+        released: COHERE_TRANSCRIBE_2_0_NANO_RELEASED,
+        pick: COHERE_TRANSCRIBE_2_0_NANO_PICK,
+        editions: COHERE_TRANSCRIBE_2_0_NANO,
+    },
+    Entry {
+        name: "cohere-transcribe-2.0",
+        key: "cohere",
+        label: "Cohere 2B",
+        about: "14 languages, larger and more accurate than nano",
+        languages: COHERE_TRANSCRIBE_2_0_LANGUAGES,
+        accuracy: "",
+        measured: COHERE_TRANSCRIBE_2_0_MEASURED,
+        released: COHERE_TRANSCRIBE_2_0_RELEASED,
+        pick: COHERE_TRANSCRIBE_2_0_PICK,
+        editions: COHERE_TRANSCRIBE_2_0,
     },
 ];
 
@@ -356,6 +390,7 @@ pub const RETIRED: &[Retired] = &[Retired {
         accuracy: "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3#multilingual-asr",
         measured: PARAKEET_TDT_0_6B_V3_MEASURED,
         released: PARAKEET_TDT_0_6B_V3_RELEASED,
+        pick: PARAKEET_TDT_0_6B_V3_PICK,
         editions: PARAKEET_TDT_0_6B_V3,
     },
     by: "parakeet-ultra",

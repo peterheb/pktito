@@ -66,6 +66,10 @@
   "catalog.english.about": "English only",
   "catalog.multilingual": "Multilingual",
   "catalog.multilingual.about": "25 European languages",
+  "catalog.cohere-nano": "Cohere nano",
+  "catalog.cohere-nano.about": "14 languages, Chinese, Japanese, Korean and Arabic among them",
+  "catalog.cohere": "Cohere 2B",
+  "catalog.cohere.about": "14 languages, larger and more accurate than nano",
   "models.replaced": "{label} is now Parakeet Ultra",
 
   "models.choose": "Choose a model",

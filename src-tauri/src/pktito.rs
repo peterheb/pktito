@@ -14,21 +14,199 @@ pub struct RawModel {
 pub struct RawAsr {
     _private: [u8; 0],
 }
+/// A token (pk_tok): a piece of the vocabulary and when the model wrote
+/// it, [start, end) in samples from its stretch's first; for a model whose
+/// tokens have no times of their own, its share of its word's.
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Tok {
     pub id: i32,
-    pub frame: i32,
-    pub dur: i32,
+    pub start: i32,
+    pub end: i32,
+}
+
+/// A word as the transcriber heard it (pk_word): bytes [text, text + len)
+/// of its stretch's text, when it was said, [start, end) in samples from
+/// the stretch's first, said where its letters end, and its tokens [tok,
+/// tok + ntok). start -1: the model has no time for it.
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct Word {
+    pub text: i32,
+    pub len: i32,
+    pub start: i32,
+    pub end: i32,
+    pub said: i32,
+    pub tok: i32,
+    pub ntok: i32,
+}
+
+/// What was heard in a stretch (pk_heard), as the transcriber hands it
+/// over: it lasts until the transcriber's next call.
+#[repr(C)]
+struct RawHeard {
+    text: *const c_char,
+    text_len: usize,
+    language: *const c_char,
+    words: *const Word,
+    n_words: c_long,
+    toks: *const Tok,
+    n_toks: c_long,
+}
+
+/// What was heard in a stretch, kept (pk_heard copied): its text, the
+/// language it was asked in or the model gave, its words and its tokens.
+/// The same for every recognizer: what downstream reads is the text and
+/// the words, never the tokens alone (libpktito's docs/API-1.0.md).
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Heard {
+    pub text: String,
+    pub language: Option<String>,
+    pub words: Vec<Word>,
+    pub toks: Vec<Tok>,
+}
+
+impl Heard {
+    fn of(h: &RawHeard) -> Heard {
+        let slice = |p: *const u8, n: usize| match n {
+            0 => &[][..],
+            n => unsafe { std::slice::from_raw_parts(p, n) },
+        };
+        let text = if h.text.is_null() {
+            String::new()
+        } else {
+            String::from_utf8_lossy(slice(h.text as *const u8, h.text_len)).into_owned()
+        };
+        let words = match h.n_words {
+            n if n > 0 => unsafe { std::slice::from_raw_parts(h.words, n as usize) }.to_vec(),
+            _ => Vec::new(),
+        };
+        let toks = match h.n_toks {
+            n if n > 0 => unsafe { std::slice::from_raw_parts(h.toks, n as usize) }.to_vec(),
+            _ => Vec::new(),
+        };
+        let language = (!h.language.is_null()).then(|| {
+            unsafe { CStr::from_ptr(h.language) }
+                .to_string_lossy()
+                .into_owned()
+        });
+        Heard {
+            text,
+            language,
+            words,
+            toks,
+        }
+    }
+
+    /// A word's text, with the punctuation it carries.
+    pub fn word(&self, w: &Word) -> &str {
+        let (a, b) = (w.text.max(0) as usize, (w.text + w.len).max(0) as usize);
+        self.text.get(a..b.min(self.text.len())).unwrap_or("")
+    }
+
+    /// Its words in the recording's time, for a stretch that starts at
+    /// sample `at` of a recording at `rate` samples a second (pk_twords):
+    /// each with its own text, its times in milliseconds (a half rounded
+    /// up), and whether no space goes before it, as the stretch's text has
+    /// them; the first word, which follows another stretch's last, glued
+    /// where it starts with a Chinese character or a kana.
+    pub fn twords(&self, at: i64, rate: usize) -> Vec<TWord> {
+        if self.words.is_empty() {
+            return Vec::new();
+        }
+        let text = CString::new(self.text.replace('\0', " ")).unwrap();
+        let raw = RawHeard {
+            text: text.as_ptr(),
+            text_len: self.text.len(),
+            language: ptr::null(),
+            words: self.words.as_ptr(),
+            n_words: self.words.len() as c_long,
+            toks: self.toks.as_ptr(),
+            n_toks: self.toks.len() as c_long,
+        };
+        let cap = self.text.len() + self.words.len();
+        let mut buf = vec![0u8; cap.max(1)];
+        let mut out: Vec<RawTWord> = (0..self.words.len())
+            .map(|_| RawTWord {
+                text: ptr::null(),
+                start: 0,
+                end: 0,
+                said: 0,
+                glued: 0,
+            })
+            .collect();
+        unsafe {
+            pk_twords(
+                &raw,
+                at,
+                rate as c_int,
+                buf.as_mut_ptr() as *mut c_char,
+                cap,
+                out.as_mut_ptr(),
+            )
+        };
+        out.iter()
+            .map(|w| TWord {
+                text: if w.text.is_null() {
+                    String::new()
+                } else {
+                    unsafe { CStr::from_ptr(w.text) }
+                        .to_string_lossy()
+                        .into_owned()
+                },
+                start: w.start,
+                end: w.end,
+                said: w.said,
+                glued: w.glued != 0,
+            })
+            .collect()
+    }
+}
+
+/// A word of a transcript, for what works on one whatever model wrote it
+/// (pk_tword: pk_captions, pk_sentences, pk_language_guess): its text, with
+/// the punctuation it carries; when it was said, in milliseconds of the
+/// recording; where its letters end (said); and whether no space goes
+/// between it and the word before (glued: Japanese and Chinese are written
+/// so).
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct TWord {
+    pub text: String,
+    pub start: i64,
+    pub end: i64,
+    pub said: i64,
+    pub glued: bool,
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct Word {
-    pub tok: i32,
-    pub ntok: i32,
-    pub start: i32,
-    pub end: i32,
+struct RawTWord {
+    text: *const c_char,
+    start: i64,
+    end: i64,
+    said: i64,
+    glued: c_int,
+}
+
+/// TWords as the library reads them, their texts NUL-terminated copies
+/// that last as long as the second of the pair.
+fn raw_twords(words: &[TWord]) -> (Vec<RawTWord>, Vec<CString>) {
+    // a NUL inside a word would end it early: none comes from the engine
+    let texts: Vec<CString> = words
+        .iter()
+        .map(|w| CString::new(w.text.replace('\0', "")).unwrap())
+        .collect();
+    let raw = words
+        .iter()
+        .zip(&texts)
+        .map(|(w, t)| RawTWord {
+            text: t.as_ptr(),
+            start: w.start,
+            end: w.end,
+            said: w.said,
+            glued: w.glued as c_int,
+        })
+        .collect();
+    (raw, texts)
 }
 
 #[repr(C)]
@@ -44,21 +222,18 @@ struct ChunkOut {
     i: usize,
     n: usize,
     at: Span,
-    toks: *const Tok,
-    count: c_long,
+    heard: RawHeard,
     retried: c_int,
     done: i64,
     total: i64,
-    at_frame: i32,
     provisional: c_int,
 }
 
-/// A chunk of a recording, transcribed: its samples in the recording, its
-/// tokens (frames from its start, a retried stretch's among them), how many
-/// stretches of it were heard again, whether it is the last, the samples of
-/// the chunks done so far, of all of them, and its start in encoder
-/// frames, rounded (pk_chunk_out.at_frame), which counts its tokens' frames
-/// from the recording's start for pk_sentences.
+/// A chunk of a recording, transcribed: its samples in the recording, what
+/// was heard in it (its times in samples from its start, a retried
+/// stretch's among them), how many stretches of it were heard again,
+/// whether it is the last, and the samples of the chunks done so far, of
+/// all of them.
 pub struct Done<'a> {
     /// its place among the chunks, from 0, on a first coming as on a second
     pub i: usize,
@@ -67,15 +242,14 @@ pub struct Done<'a> {
     pub provisional: bool,
     pub start: i64,
     pub end: i64,
-    pub toks: &'a [Tok],
+    pub heard: &'a Heard,
     pub retried: i32,
     pub last: bool,
     pub done: i64,
     pub total: i64,
-    pub at_frame: i32,
 }
 
-/// A sentence (pk_sentence): tokens [first, first + n) of those given;
+/// A sentence (pk_sentence): words [first, first + n) of those given;
 /// flags PK_SENTENCE_LONG where it was broken at 30 s, not at its end.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -102,13 +276,6 @@ struct Audio {
     wait: Option<unsafe extern "C" fn(*mut c_void, i64) -> i64>,
 }
 
-#[repr(C)]
-struct CapWord {
-    text: *const c_char,
-    start: i64,
-    end: i64,
-}
-
 /// A cue of a subtitle track (pk_cue): words [first, first + n) from start
 /// to end in milliseconds, the second line from word line2 on (0: one line).
 #[repr(C)]
@@ -129,6 +296,8 @@ extern "C" {
     fn pk_model_name(m: *const RawModel) -> *const c_char;
     fn pk_model_rate(m: *const RawModel) -> c_int;
     fn pk_model_frame_seconds(m: *const RawModel) -> f64;
+    fn pk_model_caps_get(m: *const RawModel, out: *mut RawCaps);
+    fn pk_model_meta(m: *const RawModel, key: *const c_char) -> *const c_char;
     fn pk_asr_new(m: *const RawModel, threads: c_int) -> *mut RawAsr;
     fn pk_asr_free(a: *mut RawAsr);
     // x[0, n) as a recording, read by copying; x lasts the calls that read it
@@ -144,24 +313,29 @@ extern "C" {
         arg: *mut c_void,
     ) -> c_int;
     fn pk_asr_threads(a: *const RawAsr) -> c_int;
-    fn pk_text(m: *const RawModel, t: *const Tok, n: usize, out: *mut c_char, cap: usize) -> usize;
-    fn pk_words(m: *const RawModel, t: *const Tok, n: usize, out: *mut Word) -> usize;
+    fn pk_twords(
+        h: *const RawHeard,
+        at: i64,
+        rate: c_int,
+        buf: *mut c_char,
+        cap: usize,
+        out: *mut RawTWord,
+    ) -> usize;
     fn pk_backend() -> *const c_char;
     fn pk_compiler() -> *const c_char;
     // speaker NULL: no speakers, the cues as before them
     fn pk_captions(
-        w: *const CapWord,
+        w: *const RawTWord,
         n: usize,
         speaker: *const i32,
         lang: *const c_char,
         media_end: i64,
         out: *mut Cue,
     ) -> c_long;
-    fn pk_language(w: *const CapWord, n: usize) -> *const c_char;
+    fn pk_language_guess(w: *const RawTWord, n: usize) -> *const c_char;
     // speaker NULL: no speakers, the sentences as before them
     fn pk_sentences(
-        m: *const RawModel,
-        t: *const Tok,
+        w: *const RawTWord,
         n: usize,
         speaker: *const i32,
         lang: *const c_char,
@@ -192,7 +366,6 @@ extern "C" {
         d: *const RawModel,
         p: *const f32,
         rows: usize,
-        frame: u32,
         w: *const Span,
         n: usize,
         out: *mut i32,
@@ -293,23 +466,14 @@ pub fn qnn_chip() -> Result<String, String> {
         .into_owned())
 }
 
-/// The language of words, as pk_language names it ("en", "de"): the one
-/// their commonest words are commonest in, of the multilingual model's 25
-/// (core/language.c); None for too few words, or none ahead by enough.
-pub fn language(words: &[&str]) -> Option<String> {
-    let texts: Vec<CString> = words
-        .iter()
-        .map(|w| CString::new(w.replace('\0', "")).unwrap())
-        .collect();
-    let raw: Vec<CapWord> = texts
-        .iter()
-        .map(|t| CapWord {
-            text: t.as_ptr(),
-            start: 0,
-            end: 0,
-        })
-        .collect();
-    let l = unsafe { pk_language(raw.as_ptr(), raw.len()) };
+/// The language of words, as pk_language_guess names it ("en", "de"):
+/// the one their commonest words are commonest in, of the 25 Parakeet's
+/// multilingual model writes, or one told by its writing alone (ar, ja,
+/// ko, vi, zh: core/language.c); None for too few words, or none ahead by
+/// enough. Only their text is read.
+pub fn language(words: &[TWord]) -> Option<String> {
+    let (raw, _texts) = raw_twords(words);
+    let l = unsafe { pk_language_guess(raw.as_ptr(), raw.len()) };
     if l.is_null() {
         return None;
     }
@@ -318,13 +482,46 @@ pub fn language(words: &[&str]) -> Option<String> {
 
 /// The language whose subtitle rules words take: "en" for english 1 (a
 /// model of English alone), none for 0, and for -1 the words' own as
-/// pk_language finds it (the multilingual model's).
-pub fn captions_lang(words: &[(String, i64, i64)], english: i32) -> Option<String> {
+/// pk_language_guess finds it (a multilingual model's).
+pub fn captions_lang(words: &[TWord], english: i32) -> Option<String> {
     match english {
         1 => Some("en".into()),
         0 => None,
-        _ => language(&words.iter().map(|w| w.0.trim()).collect::<Vec<_>>()),
+        _ => language(words),
     }
+}
+
+/// The sentences of words in order, a recording's chunks one after another
+/// (pk_sentences): speaker, each word's where there are speakers, a change
+/// of which ends a sentence too; lang, pk_language_guess's code for them or
+/// None; done, whether they run to the recording's end - if not, the words
+/// after the last sentence's end are none yet, and come again with the next
+/// chunk's.
+pub fn sentences(
+    words: &[TWord],
+    speaker: Option<&[i32]>,
+    lang: Option<&str>,
+    done: bool,
+) -> Result<Vec<Sentence>, String> {
+    assert!(speaker.is_none_or(|s| s.len() == words.len()));
+    let (raw, _texts) = raw_twords(words);
+    let lang = lang.map(|l| CString::new(l).unwrap());
+    let mut out = vec![Sentence::default(); words.len().max(1)];
+    let n = unsafe {
+        pk_sentences(
+            raw.as_ptr(),
+            raw.len(),
+            speaker.map_or(ptr::null(), |s| s.as_ptr()),
+            lang.as_ref().map_or(ptr::null(), |l| l.as_ptr()),
+            done as c_int,
+            out.as_mut_ptr(),
+        )
+    };
+    if n < 0 {
+        return Err("not enough memory to find the sentences".into());
+    }
+    out.truncate(n as usize);
+    Ok(out)
 }
 
 /// The cues of a subtitle track for words and their times in milliseconds,
@@ -333,26 +530,13 @@ pub fn captions_lang(words: &[(String, i64, i64)], english: i32) -> Option<Strin
 /// speaker, each word's, a change of speaker ends a cue; a speaker's name,
 /// to be counted in its line, is in the text of their turn's first word.
 pub fn captions(
-    words: &[(String, i64, i64)],
+    words: &[TWord],
     speaker: Option<&[i32]>,
     lang: Option<&str>,
     media_end: i64,
 ) -> Result<Vec<Cue>, String> {
     assert!(speaker.is_none_or(|s| s.len() == words.len()));
-    // a NUL inside a word would end it early: none comes from pk_text
-    let texts: Vec<CString> = words
-        .iter()
-        .map(|w| CString::new(w.0.replace('\0', "")).unwrap())
-        .collect();
-    let raw: Vec<CapWord> = words
-        .iter()
-        .zip(&texts)
-        .map(|(w, t)| CapWord {
-            text: t.as_ptr(),
-            start: w.1,
-            end: w.2,
-        })
-        .collect();
+    let (raw, _texts) = raw_twords(words);
     let lang = lang.map(|l| CString::new(l).unwrap());
     let mut out = vec![Cue::default(); words.len().max(1)];
     let n = unsafe {
@@ -501,6 +685,49 @@ pub fn gpu() -> Gpu {
     Gpu::of(&g)
 }
 
+/// pk_model_caps, field for field
+#[repr(C)]
+struct RawCaps {
+    task: c_int,
+    family: *const c_char,
+    id: *const c_char,
+    languages: *const c_char,
+    takes_language: c_int,
+    tells_language: c_int,
+    takes_context: c_int,
+    styles: c_int,
+    word_times: c_int,
+    streams: c_int,
+    fast_mode: c_int,
+    time_step_s: f64,
+    chunk_s: f64,
+    max_chunk_s: f64,
+    retry: c_int,
+    context: c_int,
+}
+
+/// What a model is and can do, from its file (pk_model_caps): a caller
+/// asks, and does not tell a family by its name. task 1 a recognizer, 2 a
+/// diarizer, 3 an embedder; family the file's architecture
+/// ("parakeet-tdt", "cohere-asr"); id its digest, 64 hex digits; a
+/// recognizer's languages as codes.
+#[derive(Clone, Debug, Default)]
+pub struct Caps {
+    pub task: i32,
+    pub family: String,
+    pub id: String,
+    pub languages: Vec<String>,
+    pub takes_language: bool,
+    pub tells_language: bool,
+    pub word_times: bool,
+    pub fast_mode: bool,
+    pub time_step_s: f64,
+    pub chunk_s: f64,
+    pub max_chunk_s: f64,
+    pub retry: bool,
+    pub context: bool,
+}
+
 /// A loaded .pkf: read-only, shareable across threads.
 pub struct Model {
     raw: *mut RawModel,
@@ -537,71 +764,42 @@ impl Model {
         unsafe { pk_model_frame_seconds(self.raw) }
     }
 
-    /// The text of tokens, as NeMo writes it.
-    pub fn text(&self, toks: &[Tok]) -> String {
-        if toks.is_empty() {
-            return String::new();
-        }
-        let mut cap = 64 + toks.len() * 16;
-        loop {
-            let mut buf = vec![0u8; cap];
-            let len = unsafe {
-                pk_text(
-                    self.raw,
-                    toks.as_ptr(),
-                    toks.len(),
-                    buf.as_mut_ptr() as *mut c_char,
-                    cap,
-                )
-            };
-            if len < cap {
-                buf.truncate(len);
-                return String::from_utf8_lossy(&buf).into_owned();
-            }
-            cap = len + 1;
-        }
-    }
-
-    /// NeMo's words of tokens, each with its frames.
-    pub fn words(&self, toks: &[Tok]) -> Vec<Word> {
-        let mut out = vec![Word::default(); toks.len()];
-        let n = unsafe { pk_words(self.raw, toks.as_ptr(), toks.len(), out.as_mut_ptr()) };
-        out.truncate(n);
-        out
-    }
-
-    /// The sentences of toks, their frames counted from the recording's
-    /// start (pk_sentences): speaker, each token's where there are speakers,
-    /// a change of which ends a sentence too; lang, pk_language's code for
-    /// their words or None; done, whether they run to the recording's end -
-    /// if not, the words after the last sentence's end are none yet, and come
-    /// again with the next chunk's.
-    pub fn sentences(
-        &self,
-        toks: &[Tok],
-        speaker: Option<&[i32]>,
-        lang: Option<&str>,
-        done: bool,
-    ) -> Result<Vec<Sentence>, String> {
-        assert!(speaker.is_none_or(|s| s.len() == toks.len()));
-        let lang = lang.map(|l| CString::new(l).unwrap());
-        let mut out = vec![Sentence::default(); toks.len()];
-        let n = unsafe {
-            pk_sentences(
-                self.raw,
-                toks.as_ptr(),
-                toks.len(),
-                speaker.map_or(ptr::null(), |s| s.as_ptr()),
-                lang.as_ref().map_or(ptr::null(), |l| l.as_ptr()),
-                done as c_int,
-                out.as_mut_ptr(),
-            )
+    /// What the model is and can do (pk_model_caps_get).
+    pub fn caps(&self) -> Caps {
+        let mut c: RawCaps = unsafe { std::mem::zeroed() };
+        unsafe { pk_model_caps_get(self.raw, &mut c) };
+        let text = |p: *const c_char| {
+            (!p.is_null()).then(|| unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned())
         };
-        if n < 0 {
-            return Err("not enough memory to find the sentences".into());
+        Caps {
+            task: c.task,
+            family: text(c.family).unwrap_or_default(),
+            id: text(c.id).unwrap_or_default(),
+            languages: text(c.languages)
+                .map(|l| {
+                    l.split([',', ' '])
+                        .filter(|s| !s.is_empty())
+                        .map(String::from)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            takes_language: c.takes_language != 0,
+            tells_language: c.tells_language != 0,
+            word_times: c.word_times != 0,
+            fast_mode: c.fast_mode != 0,
+            time_step_s: c.time_step_s,
+            chunk_s: c.chunk_s,
+            max_chunk_s: c.max_chunk_s,
+            retry: c.retry != 0,
+            context: c.context != 0,
         }
-        out.truncate(n as usize);
-        Ok(out)
+    }
+
+    /// A value from the file's metadata table (license, source, ...).
+    pub fn meta(&self, key: &str) -> Option<String> {
+        let k = CString::new(key).ok()?;
+        let v = unsafe { pk_model_meta(self.raw, k.as_ptr()) };
+        (!v.is_null()).then(|| unsafe { CStr::from_ptr(v) }.to_string_lossy().into_owned())
     }
 
     pub fn raw(&self) -> *const RawModel {
@@ -716,23 +914,20 @@ impl Asr {
             c: *const ChunkOut,
         ) -> c_int {
             let (call, c) = unsafe { (&mut *(arg as *mut Call<F>), &*c) };
-            let toks = if c.count > 0 {
-                unsafe { std::slice::from_raw_parts(c.toks, c.count as usize) }
-            } else {
-                &[]
-            };
+            // copied: what the transcriber hands over is its own again at
+            // its next call
+            let heard = Heard::of(&c.heard);
             let done = Done {
                 i: c.i,
                 provisional: c.provisional != 0,
                 start: c.at.start,
                 end: c.at.end,
-                toks,
+                heard: &heard,
                 retried: c.retried,
                 // n is 0 until a growing recording's end is known
                 last: c.n > 0 && c.i + 1 == c.n,
                 done: c.done,
                 total: c.total,
-                at_frame: c.at_frame,
             };
             // a panic can't unwind through C: it stops the run, and goes on
             // from transcribe()
@@ -1157,10 +1352,10 @@ impl Drop for Hold<'_> {
 }
 
 /// Which speaker said each word, the diarizer's column, 0 the first to speak
-/// (pk_speakers, NeMo's rule): words, each one's samples in the recording;
-/// rows, the diarizer's for it, which cover the frame each word ends in;
-/// frame, the recognizer's encoder frame in samples (1280 for Parakeet's).
-pub fn speakers(diarizer: &Model, rows: &[f32], frame: u32, words: &[Span]) -> Vec<i32> {
+/// (pk_speakers, NeMo's rule over means of 80 ms): words, each one's
+/// samples in the recording; rows, the diarizer's for it, which cover the
+/// 80 ms each word ends in.
+pub fn speakers(diarizer: &Model, rows: &[f32], words: &[Span]) -> Vec<i32> {
     let width = diarizer.speakers().max(1);
     let mut out = vec![0i32; words.len()];
     if !words.is_empty() {
@@ -1169,7 +1364,6 @@ pub fn speakers(diarizer: &Model, rows: &[f32], frame: u32, words: &[Span]) -> V
                 diarizer.raw(),
                 rows.as_ptr(),
                 rows.len() / width,
-                frame,
                 words.as_ptr(),
                 words.len(),
                 out.as_mut_ptr(),

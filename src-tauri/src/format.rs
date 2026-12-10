@@ -251,10 +251,12 @@ pub fn cues(t: &Transcript) -> Result<Vec<Cue>, String> {
             let (first, n) = (c.first as usize, c.n as usize);
             let mut text = String::new();
             for (k, w) in timed.iter().enumerate().skip(first).take(n) {
-                if k > first {
-                    text.push(if k as i32 == c.line2 { '\n' } else { ' ' });
+                if k > first && k as i32 == c.line2 {
+                    text.push('\n');
+                } else if k > first && !w.glued {
+                    text.push(' ');
                 }
-                text.push_str(&w.0);
+                text.push_str(&w.text);
             }
             if c.flags & PK_CUE_PAUSE != 0 {
                 text.push('\u{2026}');
@@ -272,8 +274,8 @@ pub fn cues(t: &Transcript) -> Result<Vec<Cue>, String> {
 
 /// The words' own language, before any name goes in: English for a model
 /// of English alone, else the engine's guess from all of them
-/// (pk_language), as pktito-c's file_language has it.
-fn language(t: &Transcript, timed: &[(String, i64, i64)]) -> Option<String> {
+/// (pk_language_guess), as pktito-c's file_language has it.
+fn language(t: &Transcript, timed: &[pktito::TWord]) -> Option<String> {
     let english = match t.model.and_then(model::entry) {
         Some(e) if e.languages == ["en"] => 1,
         _ => -1,
@@ -287,7 +289,7 @@ fn language(t: &Transcript, timed: &[(String, i64, i64)]) -> Option<String> {
 #[allow(clippy::type_complexity)]
 fn captioned(
     t: &Transcript,
-) -> Result<(Vec<(String, i64, i64)>, Vec<Option<u32>>, Vec<pktito::Cue>), String> {
+) -> Result<(Vec<pktito::TWord>, Vec<Option<u32>>, Vec<pktito::Cue>), String> {
     let t = &t.shown();
     let ms = |s: f64| (s * 1000.0).round() as i64;
     let words: Vec<(&crate::transcribe::Word, Option<u32>)> = t
@@ -295,9 +297,15 @@ fn captioned(
         .iter()
         .flat_map(|s| s.words.iter().map(move |w| (w, t.speaker(s))))
         .collect();
-    let mut timed: Vec<(String, i64, i64)> = words
+    let mut timed: Vec<pktito::TWord> = words
         .iter()
-        .map(|(w, _)| (w.text.clone(), ms(w.start), ms(w.end)))
+        .map(|(w, _)| pktito::TWord {
+            text: w.text.clone(),
+            start: ms(w.start),
+            end: ms(w.end),
+            said: ms(w.end),
+            glued: w.glued,
+        })
         .collect();
     let lang = language(t, &timed);
     let speaker: Option<Vec<i32>> = words
@@ -307,7 +315,7 @@ fn captioned(
     if let Some(spk) = &speaker {
         for i in 0..timed.len() {
             if words[i].1.is_some() && (i == 0 || spk[i] != spk[i - 1]) {
-                timed[i].0 = format!("{}: {}", t.name_of(spk[i] as u32), timed[i].0);
+                timed[i].text = format!("{}: {}", t.name_of(spk[i] as u32), timed[i].text);
             }
         }
     }
@@ -400,10 +408,16 @@ fn json(t: &Transcript, cues: &[Cue], windows: &[Window]) -> String {
             lines.join(", ")
         )
     };
-    let timed: Vec<(String, i64, i64)> = t
+    let timed: Vec<pktito::TWord> = t
         .segments
         .iter()
-        .flat_map(|s| s.words.iter().map(|w| (w.text.clone(), 0, 0)))
+        .flat_map(|s| {
+            s.words.iter().map(|w| pktito::TWord {
+                text: w.text.clone(),
+                glued: w.glued,
+                ..Default::default()
+            })
+        })
         .collect();
     let lang = language(t, &timed).map_or_else(|| "null".into(), |l| j(&l));
     let segs: Vec<String> = t.segments.iter().map(seg).collect();
@@ -534,6 +548,7 @@ mod tests {
             start,
             end,
             text: text.into(),
+            glued: false,
         }
     }
 

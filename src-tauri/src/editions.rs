@@ -354,27 +354,66 @@ fn newer(a: &str, b: &str) -> i8 {
     }
 }
 
+/// Which tier of best_for's a model is picked in (models.json's pick):
+/// the default's, a model the first run offers for a language it measures
+/// best in; fill, a model that takes a language from the default where it
+/// measures lower, and the languages no default model lists; manual, a
+/// model chosen by hand alone, picked only where nothing else lists the
+/// language. pktito's ED_PICK (core/editions.h has why each is so).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Pick {
+    Default,
+    Fill,
+    Manual,
+}
+
 /// The model of a catalog for a language on this device, pktito's ed_best
 /// (core/editions.c), which the tests hold this to by pktito's own tables:
-/// of the models that list the language, the lowest measured error rate;
-/// of those within BEST_SPREAD of it, the smallest download (the files of
-/// the edition the device runs), then the lower rate, then the first. Where
-/// none has a rate for the language: the one that lists the most
-/// languages, then the latest released, then the smallest download, then
-/// the first. None where no model lists it.
+/// the default tier's best (best_of), unless the fill tier's has a rate
+/// for the language lower than the default's; where no default model lists
+/// it, the fill tier's, else the manual tier's. None where no model lists
+/// it.
 pub fn best_for<'a>(
     catalog: &'a [Entry],
     language: &str,
     d: &Device,
     r: &Refusals,
 ) -> Option<&'a Entry> {
-    let lists = |e: &Entry| e.languages.contains(&language);
-    let rate = |e: &Entry| {
-        e.measured
-            .iter()
-            .find(|(l, _)| *l == language)
-            .map(|&(_, rate)| rate)
+    let def = best_of(catalog, Pick::Default, language, d, r);
+    let fill = best_of(catalog, Pick::Fill, language, d, r);
+    let Some(def) = def else {
+        return fill.or_else(|| best_of(catalog, Pick::Manual, language, d, r));
     };
+    match (rate(def, language), fill.and_then(|f| rate(f, language))) {
+        (Some(rd), Some(rf)) if rf < rd => fill,
+        _ => Some(def),
+    }
+}
+
+/// A model's measured error rate in a language, where it has a row for it.
+fn rate(e: &Entry, language: &str) -> Option<f64> {
+    e.measured
+        .iter()
+        .find(|(l, _)| *l == language)
+        .map(|&(_, rate)| rate)
+}
+
+/// best_for's rule among the models of one tier (pktito's best_of): of the
+/// models that list the language, the lowest measured error rate; of those
+/// within BEST_SPREAD of it, the smallest download (the files of the
+/// edition the device runs), then the lower rate, then the first. Where
+/// none has a rate for the language: the one that lists the most
+/// languages, then the latest released, then the smallest download, then
+/// the first.
+fn best_of<'a>(
+    catalog: &'a [Entry],
+    pick: Pick,
+    language: &str,
+    d: &Device,
+    r: &Refusals,
+) -> Option<&'a Entry> {
+    let lists = |e: &&Entry| e.pick == pick && e.languages.contains(&language);
     let download = |e: &Entry| {
         let ed = choose(e, d, r);
         ed.model.bytes + ed.encoder.as_ref().map_or(0, |p| p.bytes)
@@ -382,15 +421,15 @@ pub fn best_for<'a>(
     // the lowest rate, for the spread to be from
     let low = catalog
         .iter()
-        .filter(|e| lists(e))
-        .filter_map(rate)
+        .filter(lists)
+        .filter_map(|e| rate(e, language))
         .min_by(f64::total_cmp);
     let mut best: Option<(&Entry, u64, f64)> = None;
-    for e in catalog.iter().filter(|e| lists(e)) {
+    for e in catalog.iter().filter(lists) {
         let bytes = download(e);
         let take = match (low, best) {
             // by the rates
-            (Some(low), _) => match rate(e) {
+            (Some(low), _) => match rate(e, language) {
                 Some(mine) if mine <= low + BEST_SPREAD => {
                     best.is_none_or(|(_, b, theirs)| bytes < b || (bytes == b && mine < theirs))
                 }
@@ -405,7 +444,7 @@ pub fn best_for<'a>(
             }
         };
         if take {
-            best = Some((e, bytes, rate(e).unwrap_or(0.0)));
+            best = Some((e, bytes, rate(e, language).unwrap_or(0.0)));
         }
     }
     best.map(|(e, _, _)| e)
@@ -1158,17 +1197,20 @@ mod tests {
     fn rules_catalog() -> Vec<Entry> {
         rules::RULES
             .iter()
-            .map(|&(name, editions, languages, measured, released)| Entry {
-                name,
-                key: name,
-                label: name,
-                about: "",
-                languages,
-                accuracy: "",
-                measured,
-                released,
-                editions,
-            })
+            .map(
+                |&(name, editions, languages, measured, released, pick)| Entry {
+                    name,
+                    key: name,
+                    label: name,
+                    about: "",
+                    languages,
+                    accuracy: "",
+                    measured,
+                    released,
+                    pick,
+                    editions,
+                },
+            )
             .collect()
     }
 

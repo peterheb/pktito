@@ -219,14 +219,16 @@ pub fn set_speakers(
 ) -> Result<(), Problem> {
     let mut t = load(data, id)?;
     // what was said, however it is grouped: every word, and the text (a
-    // sentence joined again is its parts' texts with a space between)
+    // sentence joined again is its parts' texts with a space between, or
+    // none where a word is glued, as Japanese's and Chinese's are: the
+    // text's letters, its spaces aside)
     let said = |s: &[Segment]| {
         let words: Vec<_> = s.iter().flat_map(|s| s.words.iter()).cloned().collect();
-        let text = s
+        let text: String = s
             .iter()
-            .map(|s| s.text.as_str())
-            .collect::<Vec<_>>()
-            .join(" ");
+            .flat_map(|s| s.text.chars())
+            .filter(|c| !c.is_whitespace())
+            .collect();
         (words, text)
     };
     if said(&segments) != said(&t.segments) {
@@ -326,6 +328,7 @@ mod tests {
             start: a,
             end: b,
             text: t.into(),
+            glued: false,
         };
         let seg = |words: Vec<crate::transcribe::Word>, n: u32| Segment {
             start: words[0].start,

@@ -55,6 +55,12 @@ const CORE: &[&str] = &[
     // is (pk_voice_name)
     "embed.c",
     "voices.c",
+    // Cohere Transcribe 2, a recognizer pk_asr hosts beside Parakeet
+    // (core/cohere.h): its encoder, its decoder and its word times
+    "cohere.c",
+    "cohere_encoder.c",
+    "cohere_decoder.c",
+    "cohere_align.c",
 ];
 
 /// A function in the instructions a backend's assembly names for itself,
@@ -113,7 +119,7 @@ fn engine_version(root: &Path) -> [u64; 3] {
                 .flatten()
         })
         .and_then(|v| needs::version(v.trim_matches('"')))
-        .expect("core/pktito.h: PKTITO_VERSION, major.minor.patch")
+        .expect("core/pktito.h: PKTITO_VERSION, major.minor.patch, a pre-release's suffix after it")
 }
 
 /// compiler-rt's builtins for the Mac, libclang_rt.osx.a, from the runtime
@@ -299,11 +305,19 @@ fn offered(src: &str, v: &serde_json::Value, engine: [u64; 3], rs: &mut String) 
         let released = m
             .get("released")
             .map_or(String::new(), |r| s(r, "a release"));
+        // which of best_for's tiers it is picked in: absent, the default's
+        let pick = match m.get("pick").map(|p| s(p, "a pick")).as_deref() {
+            None | Some("default") => "Pick::Default",
+            Some("fill") => "Pick::Fill",
+            Some("manual") => "Pick::Manual",
+            Some(p) => panic!("{src}: {name} is picked as {p:?}, which the app doesn't know"),
+        };
         let _ = writeln!(
             rs,
             "];\npub const {upper}_LANGUAGES: &[&str] = &{languages:?};\n\
              pub const {upper}_MEASURED: &[(&str, f64)] = &[{}];\n\
-             pub const {upper}_RELEASED: &str = {released:?};\n",
+             pub const {upper}_RELEASED: &str = {released:?};\n\
+             pub const {upper}_PICK: Pick = {pick};\n",
             measured.join(", ")
         );
         names.push(name);
@@ -474,13 +488,13 @@ fn rules(json: &Path, engine: [u64; 3], out: &Path) {
     let names = offered("tests/editions-rules.json", &v, engine, &mut rs);
     let _ = writeln!(
         rs,
-        "pub const RULES: &[(&str, &[Edition], &[&str], &[(&str, f64)], &str)] = &["
+        "pub const RULES: &[(&str, &[Edition], &[&str], &[(&str, f64)], &str, Pick)] = &["
     );
     for n in &names {
         let u = ident(n);
         let _ = writeln!(
             rs,
-            "    ({n:?}, {u}, {u}_LANGUAGES, {u}_MEASURED, {u}_RELEASED),"
+            "    ({n:?}, {u}, {u}_LANGUAGES, {u}_MEASURED, {u}_RELEASED, {u}_PICK),"
         );
     }
     let _ = writeln!(rs, "];");
@@ -693,7 +707,7 @@ fn main() {
     // one, or with a GPU its probe finds no faster than the CPU, runs as it
     // did. Their shaders are compiled in (gpu/shaders_spv.h)
     if os == "linux" || os == "windows" {
-        for f in ["vk_device.c", "vk_parakeet.c", "vk_diar.c"] {
+        for f in ["vk_device.c", "vk_parakeet.c", "vk_diar.c", "vk_cohere.c"] {
             core.file(root.join("gpu").join(f));
         }
         core.define("PK_VULKAN", None);
