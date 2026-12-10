@@ -598,11 +598,21 @@ fn main() {
         // vector (core/os.c). The M5 Ultra's test.wav went from 0.183 to
         // 0.173 s, the base M4's from 0.58 to 0.376 s, and the M4 Pro's ten
         // minutes of the diarizer from 2.278 to 1.716 s (pktito's
-        // backend/neon-dp/CLIMB.md, 2026-11-24). Not on iOS yet: the
-        // iPhone 16e is not timed with it.
+        // backend/neon-dp/CLIMB.md, 2026-11-24).
         "aarch64" if os == "macos" => vec![
             ("neon-sme", vec!["-mcpu=apple-m1+sme2"]),
             ("neon-dp", vec!["-mcpu=apple-m1"]),
+            ("neon", vec!["-march=armv8-a"]),
+        ],
+        // The same on iOS: the A18 has SME2 with a 64-byte streaming
+        // vector. On the iPhone 16e, Cohere nano on the Neural Engine took
+        // AliceBench's first chapter (640.5 s) from 2.32 s with neon-dp to
+        // 2.02-2.20 s, and Parakeet v2 from 2.07 to 1.92 s (pktito's
+        // backend/neon-dp/CLIMB.md, 2026-12-10). Phones without SME2 keep
+        // neon-dp.
+        "aarch64" if os == "ios" => vec![
+            ("neon-sme", vec!["-mcpu=apple-m1+sme2"]),
+            ("neon-dp", vec!["-march=armv8.2-a+dotprod"]),
             ("neon", vec!["-march=armv8-a"]),
         ],
         "aarch64" => vec![
