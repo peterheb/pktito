@@ -333,7 +333,7 @@ object Recents {
         transcript: String,
         peaks: ByteArray,
     ): JSONObject? {
-        val kept = JSONObject(Engine.keep(data(context), item.toString(), transcript, peaks))
+        val kept = JSONObject(Engine.keep(data(context), item.toString(), transcript, peaks, false))
         val list = parse(kept.getJSONArray("items").toString())
         main.post {
             items = list

@@ -277,16 +277,50 @@ object Engine {
      * item, the list's fields, as JSON; transcript, what transcribe gave; peaks, its loudness.
      * {"items": the list after}, and where the names its speakers were given by hand in the
      * transcript it takes the place of were carried over, {"carried": {segments, names,
-     * stretches}}.
+     * stretches}}. With again (Transcribe again), the transcript it takes the place of is kept in
+     * it as its newest earlier version, where the file has not changed since, and {"opened": the
+     * transcript as openRecent gives it}.
      */
     @JvmStatic
-    external fun keep(data: String, item: String, transcript: String, peaks: ByteArray): String
+    external fun keep(
+        data: String,
+        item: String,
+        transcript: String,
+        peaks: ByteArray,
+        again: Boolean,
+    ): String
 
     /**
      * A transcript of the list as it is kept: the list's fields, its peaks and its segments, as
      * JSON.
      */
     @JvmStatic external fun openRecent(data: String, id: String): String
+
+    /**
+     * A transcript's earlier version n shown in its place, what it showed kept where n was
+     * (recent.rs, use_version): the transcript as openRecent gives it.
+     */
+    @JvmStatic external fun useVersion(data: String, id: String, n: Int): String
+
+    /**
+     * Transcribe again for a passage (recent.rs, hear_again): transcript id's words from start to
+     * end heard again by the model loaded at handle, told language unless "", from the recording as
+     * kept (kept) or read again from fd; kept with the one before as an earlier version, and given
+     * as openRecent gives it. A recording that can't be read throws its problem as transcribe
+     * throws it.
+     */
+    @JvmStatic
+    external fun hearAgain(
+        handle: Long,
+        fd: Int,
+        name: String,
+        kept: Kept?,
+        data: String,
+        id: String,
+        start: Double,
+        end: Double,
+        language: String,
+    ): String
 
     /** One transcript off the list; the file it was made from stays. The list after. */
     @JvmStatic external fun forget(data: String, id: String): String

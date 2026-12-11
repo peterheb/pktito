@@ -1802,7 +1802,6 @@ fn rehear(app: &AppHandle, p: Rehear) -> Result<Opened, Problem> {
     let _awake = awake::awake("pktito is transcribing");
     let state = app.state::<AppState>();
     let data = data_dir(app)?;
-    let old = recent::load(&data, &p.id)?;
     let mut t = recent::load(&data, &p.id)?;
     let model_path = model::entry(&p.model)
         .and_then(|e| model::file_of(&data.join("models"), e))
@@ -1816,45 +1815,13 @@ fn rehear(app: &AppHandle, p: Rehear) -> Result<Opened, Problem> {
                 .map_err(|e| e.problem())?
         }
     };
-    let rate = decode::RATE as f64;
-    let duration = x.len() as f64 / rate;
-    let (a, b) = transcribe::passage_cut(&t.segments, p.start, p.end, duration);
-    // heard with a little of the recording about it (PASSAGE_CONTEXT)
-    let pa = (a - transcribe::PASSAGE_CONTEXT).max(0.0);
-    let pb = (b + transcribe::PASSAGE_CONTEXT).min(duration);
-    let (i, j) = ((pa * rate) as usize, ((pb * rate) as usize).min(x.len()));
     let _using = Using::new(&state.transcribing, &model_path);
     let mut slot = state.engine.lock().unwrap();
     let Engine { model, asr, .. } = ensure_engine(&mut slot, &data, &model_path)
         .map_err(|why| Problem::new("transcribe.cant_load_model").detail(why))?;
     asr.set_language(model, p.language.as_deref());
-    let t1 = Instant::now();
-    let (mut segs, _, mut marks, _) =
-        transcribe::run_windows(model, asr, &x[i.min(j)..j], None, |_, _| {}, || false)
-            .map_err(Problem::from)?;
-    let name = model.name();
+    recent::hear_again(model, asr, &x, &mut t, p.start, p.end).map_err(Problem::from)?;
     drop(slot);
-    transcribe::shifted(&mut segs, &mut marks, pa);
-    let segs = transcribe::inside(segs, a, b, &t.segments);
-    marks.retain(|m| m.end > a && m.start < b);
-    for m in &mut marks {
-        m.start = m.start.max(a);
-        m.end = m.end.min(b);
-    }
-    let segments = std::mem::take(&mut t.segments);
-    t.segments = transcribe::splice(segments, a, b, segs, &t.stretches);
-    // the marks outside it as they were, and what the model missed in it
-    t.marks.retain(|m| m.end <= a || m.start >= b);
-    t.marks.extend(marks);
-    t.marks.sort_by(|m, n| m.start.total_cmp(&n.start));
-    t.passages.push(recent::Passage {
-        start: a,
-        end: b,
-        model: name,
-    });
-    t.item.finished = recent::now();
-    t.item.transcribed = t1.elapsed().as_secs_f64();
-    t.keep(&old);
     recent::put(&data, &t)?;
     Ok(Opened::of(app, &data, &p.id, t))
 }

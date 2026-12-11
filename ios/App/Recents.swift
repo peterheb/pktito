@@ -207,7 +207,8 @@ final class Recents {
         let out = data.path.withCString { d in
             String(decoding: itemJSON, as: UTF8.self).withCString { i in
                 String(decoding: tJSON, as: UTF8.self).withCString { t in
-                    peaks.withUnsafeBufferPointer { p in pkapp_keep(d, i, t, p.baseAddress, p.count)
+                    peaks.withUnsafeBufferPointer { p in
+                        pkapp_keep(d, i, t, p.baseAddress, p.count, false)
                     }
                 }
             }

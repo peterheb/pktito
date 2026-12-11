@@ -104,12 +104,22 @@ char *pkapp_recent(const char *data);
 /* A finished transcript kept: {"items"}, and {"carried": {"segments",
  * "names", "stretches"}} where its speakers took the names an earlier
  * transcript of the file gave them */
-char *pkapp_keep(const char *data, const char *item, const char *transcript, const uint8_t *peaks, size_t n);
+char *pkapp_keep(const char *data, const char *item, const char *transcript, const uint8_t *peaks, size_t n,
+                 bool again);
 /* A kept transcript's speakers as transcript has them now: {"changed":
  * [{"recent", "names", "proposed"}]}, the transcripts whose names a speaker
  * named by hand changed, or {"error"} */
 char *pkapp_keep_speakers(const char *data, const char *id, const char *transcript);
 char *pkapp_open_recent(const char *data, const char *id);
+/* Transcribe again's earlier versions and passages (recent.rs): the
+ * transcript as pkapp_open_recent gives it, its earlier versions as
+ * "earlier" [{"model", "finished", "passages"}]. pkapp_use_version shows
+ * version n in its place; pkapp_hear_again hears the words from start to
+ * end again with the model at handle, told language unless "", from the
+ * recording at path, and keeps the transcript before. */
+char *pkapp_use_version(const char *data, const char *id, uint32_t n);
+char *pkapp_hear_again(uint64_t handle, const char *path, const char *data, const char *id, double start,
+                       double end, const char *language);
 char *pkapp_forget(const char *data, const char *id);
 void pkapp_clear_recent(const char *data);
 char *pkapp_relink(const char *data, const char *id, const char *path, uint64_t size, uint64_t modified);

@@ -62,6 +62,14 @@ struct Transcript {
     /// Its speakers hidden by its own switch (recent.rs, Transcript).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     hidden: bool,
+    /// The passages where the model likely failed, and the language of its
+    /// words, as the window's transcript keeps them (recent.rs, Transcript):
+    /// the screen's "No words for 1:12 of speech", and the language
+    /// Transcribe again starts on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    marks: Vec<transcribe::Mark>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    language: String,
 }
 
 impl Transcript {
@@ -376,6 +384,8 @@ pub extern "system" fn Java_net_pktito_app_Engine_transcribe<'a>(
                     stretches: Vec::new(),
                     diarizer: String::new(),
                     hidden: false,
+                    marks: Vec::new(),
+                    language: String::new(),
                 };
                 serde_json::to_string(&t).unwrap_or_default()
             };
@@ -474,9 +484,7 @@ pub extern "system" fn Java_net_pktito_app_Engine_transcribe<'a>(
                         }
                     },
                     || STOP.load(Ordering::Relaxed),
-                )
-                // the marks are the desktop's alone so far
-                .map(|(segs, _, whole)| (segs, whole));
+                );
                 // the decoder ends x whatever happens, so this returns
                 let decoded = match decoder {
                     Some(d) => d.join().unwrap_or(Err(decode::DecodeError::Stopped)),
@@ -538,7 +546,7 @@ pub extern "system" fn Java_net_pktito_app_Engine_transcribe<'a>(
                 )?;
                 Ok(())
             })?;
-            let (segments, complete) = match run {
+            let (segments, marks, complete) = match run {
                 Ok(r) => r,
                 // a slim file's encoder is the NPU's alone: the NPU failed a
                 // chunk, which a whole file's encoder would have run on the
@@ -556,6 +564,7 @@ pub extern "system" fn Java_net_pktito_app_Engine_transcribe<'a>(
                 true => heard_by,
                 false => String::new(),
             };
+            let language = transcribe::language_of(&l.model.name(), &segments).unwrap_or_default();
             let t = Transcript {
                 duration,
                 complete,
@@ -565,6 +574,8 @@ pub extern "system" fn Java_net_pktito_app_Engine_transcribe<'a>(
                 stretches: speakers.map(|s| s.stretches).unwrap_or_default(),
                 diarizer,
                 hidden: false,
+                marks,
+                language,
             };
             // its speakers' clips, while the audio is here: heard once the
             // transcript is kept and shown (Engine.keep, Engine.hear)
@@ -1054,7 +1065,11 @@ pub extern "system" fn Java_net_pktito_app_Engine_recent<'a>(
 /// transcript this one takes the place of are this one's (voices::carry, as
 /// the window's job). {"items": the list after, as recent() gives it}, and
 /// where names were carried, the transcript's speakers with them:
-/// {"carried": {segments, names, stretches}}.
+/// {"carried": {segments, names, stretches}}. With again (Transcribe
+/// again), the transcript it takes the place of is kept in it as its
+/// newest earlier version, where the file has not changed since, as the
+/// window's (main.rs, job); and {"opened": the transcript as openRecent
+/// gives it}.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_net_pktito_app_Engine_keep<'a>(
     mut unowned: EnvUnowned<'a>,
@@ -1063,6 +1078,7 @@ pub extern "system" fn Java_net_pktito_app_Engine_keep<'a>(
     item: JString<'a>,
     transcript: JString<'a>,
     peaks: JByteArray<'a>,
+    again: jboolean,
 ) -> JObject<'a> {
     unowned
         .with_env(|env| -> jni::errors::Result<JObject<'a>> {
@@ -1095,7 +1111,16 @@ pub extern "system" fn Java_net_pktito_app_Engine_keep<'a>(
                     *of = item.id.clone();
                 }
             }
-            let t = recent::Transcript {
+            let old = again
+                .then(|| {
+                    recent::list(&data)
+                        .into_iter()
+                        .find(|i| i.path == item.path && i.id != item.id)
+                })
+                .flatten()
+                .and_then(|i| recent::load(&data, &i.id).ok())
+                .filter(|o| !o.item.changed(item.size, item.modified));
+            let mut t = recent::Transcript {
                 item,
                 peaks,
                 segments,
@@ -1103,17 +1128,23 @@ pub extern "system" fn Java_net_pktito_app_Engine_keep<'a>(
                 stretches,
                 diarizer: t.diarizer,
                 hidden: t.hidden,
-                marks: Vec::new(),
-                language: String::new(),
+                marks: t.marks,
+                language: t.language,
                 versions: Vec::new(),
                 passages: Vec::new(),
             };
+            if let Some(old) = &old {
+                t.keep(old);
+            }
             if let Err(why) = recent::add(&data, &t) {
                 return throw(env, &why).map(|_| JObject::null());
             }
             let mut out = serde_json::json!({ "items": recent::list(&data) });
             if let Some(c) = carried {
                 out["carried"] = c;
+            }
+            if again {
+                out["opened"] = recent::opened(t);
             }
             Ok(env.new_string(out.to_string())?.into())
         })
@@ -1135,10 +1166,94 @@ pub extern "system" fn Java_net_pktito_app_Engine_openRecent<'a>(
             let data = PathBuf::from(data.try_to_string(env)?);
             let id = id.try_to_string(env)?;
             match recent::load(&data, &id) {
-                Ok(t) => Ok(env
-                    .new_string(serde_json::to_string(&t).unwrap_or_default())?
-                    .into()),
+                Ok(t) => Ok(env.new_string(recent::opened(t).to_string())?.into()),
                 Err(p) => throw(env, &p.line()).map(|_| JObject::null()),
+            }
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// Engine.useVersion(data, id, n): a transcript's earlier version n shown
+/// in its place, what it showed kept where n was (recent::use_version);
+/// the transcript as openRecent gives it.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_net_pktito_app_Engine_useVersion<'a>(
+    mut unowned: EnvUnowned<'a>,
+    _class: JClass<'a>,
+    data: JString<'a>,
+    id: JString<'a>,
+    n: jint,
+) -> JObject<'a> {
+    unowned
+        .with_env(|env| -> jni::errors::Result<JObject<'a>> {
+            let data = PathBuf::from(data.try_to_string(env)?);
+            let id = id.try_to_string(env)?;
+            match recent::use_version(&data, &id, n.max(0) as usize) {
+                Ok(t) => Ok(env.new_string(recent::opened(t).to_string())?.into()),
+                Err(p) => throw(env, &p.line()).map(|_| JObject::null()),
+            }
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// Engine.hearAgain(handle, fd, name, kept, data, id, start, end, language):
+/// Transcribe again for a passage (recent::hear_again): the transcript id
+/// of the recent list in data, its words from start to end heard again by
+/// the model loaded at handle, told language where it is not "" (a model
+/// that takes one), from the recording as it was kept (kept, audiocache)
+/// or read again from fd; the transcript kept with the one before as an
+/// earlier version, and given as openRecent gives it. A recording that
+/// can't be read throws its problem as transcribe() throws it.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_net_pktito_app_Engine_hearAgain<'a>(
+    mut unowned: EnvUnowned<'a>,
+    _class: JClass<'a>,
+    handle: jlong,
+    fd: jint,
+    name: JString<'a>,
+    kept: JObject<'a>,
+    data: JString<'a>,
+    id: JString<'a>,
+    start: jdouble,
+    end: jdouble,
+    language: JString<'a>,
+) -> JObject<'a> {
+    unowned
+        .with_env(|env| -> jni::errors::Result<JObject<'a>> {
+            let l = unsafe { &mut *(handle as *mut Loaded) };
+            let kept = kept_as(env, &kept)?;
+            let name = name.try_to_string(env)?;
+            let data = PathBuf::from(data.try_to_string(env)?);
+            let id = id.try_to_string(env)?;
+            let language = language.try_to_string(env)?;
+            let mut t = match recent::load(&data, &id) {
+                Ok(t) => t,
+                Err(p) => return throw(env, &p.line()).map(|_| JObject::null()),
+            };
+            let x = match kept
+                .as_ref()
+                .and_then(|(dir, id, src)| audiocache::load(dir, id, src))
+            {
+                Some(x) => x,
+                None => {
+                    let g = pktito::Growing::new();
+                    if let Err(e) = decode::decode_fd_into(fd, &name, &mut |_| false, &g) {
+                        let p = e.problem();
+                        let why = serde_json::json!({ "key": p.key, "detail": p.detail });
+                        return throw(env, &why.to_string()).map(|_| JObject::null());
+                    }
+                    g.into_vec()
+                }
+            };
+            l.asr.set_language(
+                &l.model,
+                (!language.is_empty()).then_some(language.as_str()),
+            );
+            let heard = recent::hear_again(&l.model, &mut l.asr, &x, &mut t, start, end)
+                .and_then(|_| recent::put(&data, &t).map_err(|p| p.line()));
+            match heard {
+                Ok(()) => Ok(env.new_string(recent::opened(t).to_string())?.into()),
+                Err(why) => throw(env, &why).map(|_| JObject::null()),
             }
         })
         .resolve::<ThrowRuntimeExAndDefault>()

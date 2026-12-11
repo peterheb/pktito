@@ -214,6 +214,68 @@ impl Transcript {
     }
 }
 
+/// t as the phones' screens open it: its earlier versions not in it, only
+/// their models and times, as "earlier" (shown), as the window's Opened.
+pub fn opened(mut t: Transcript) -> serde_json::Value {
+    let earlier = t.shown();
+    t.versions = Vec::new();
+    let mut v = serde_json::to_value(&t).unwrap_or_default();
+    v["earlier"] = serde_json::to_value(earlier).unwrap_or_default();
+    v
+}
+
+/// Transcribe again for a passage, the window's and the phones' alike: t's
+/// words from start to end (a mark's) heard again by model, its language as
+/// asr was told, in x, the whole recording; the rest of t as it was, and
+/// what it was kept as its newest earlier version. Heard from the end of the
+/// word before to the start of the word after (transcribe::passage_cut),
+/// with PASSAGE_CONTEXT of the recording about it and only its own words
+/// kept (transcribe::inside); the marks outside it as they were, and what
+/// the model missed in it.
+pub fn hear_again(
+    model: &crate::pktito::Model,
+    asr: &mut crate::pktito::Asr,
+    x: &[f32],
+    t: &mut Transcript,
+    start: f64,
+    end: f64,
+) -> Result<(), String> {
+    use crate::transcribe;
+    let rate = crate::decode::RATE as f64;
+    let duration = x.len() as f64 / rate;
+    let (a, b) = transcribe::passage_cut(&t.segments, start, end, duration);
+    let pa = (a - transcribe::PASSAGE_CONTEXT).max(0.0);
+    let pb = (b + transcribe::PASSAGE_CONTEXT).min(duration);
+    let (i, j) = ((pa * rate) as usize, ((pb * rate) as usize).min(x.len()));
+    let t1 = std::time::Instant::now();
+    let (mut segs, _, mut marks, _) =
+        transcribe::run_windows(model, asr, &x[i.min(j)..j], None, |_, _| {}, || false)?;
+    transcribe::shifted(&mut segs, &mut marks, pa);
+    let segs = transcribe::inside(segs, a, b, &t.segments);
+    marks.retain(|m| m.end > a && m.start < b);
+    for m in &mut marks {
+        m.start = m.start.max(a);
+        m.end = m.end.min(b);
+    }
+    let mut kept = vec![t.version()];
+    kept.append(&mut t.versions);
+    kept.truncate(VERSIONS);
+    t.versions = kept;
+    let segments = std::mem::take(&mut t.segments);
+    t.segments = transcribe::splice(segments, a, b, segs, &t.stretches);
+    t.marks.retain(|m| m.end <= a || m.start >= b);
+    t.marks.extend(marks);
+    t.marks.sort_by(|m, n| m.start.total_cmp(&n.start));
+    t.passages.push(Passage {
+        start: a,
+        end: b,
+        model: model.name(),
+    });
+    t.item.finished = now();
+    t.item.transcribed = t1.elapsed().as_secs_f64();
+    Ok(())
+}
+
 fn dir(data: &Path) -> PathBuf {
     data.join("recent")
 }

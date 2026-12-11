@@ -53,6 +53,12 @@ struct Transcript {
     /// Its speakers hidden by its own switch (recent.rs, Transcript).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     hidden: bool,
+    /// The passages where the model likely failed, and the language of its
+    /// words, as android.rs's Transcript keeps them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    marks: Vec<transcribe::Mark>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    language: String,
 }
 
 impl Transcript {
@@ -500,9 +506,7 @@ pub extern "C" fn pkapp_transcribe(
                     }
                     stop
                 },
-            )
-            // the marks are the desktop's alone so far
-            .map(|(segs, _, whole)| (segs, whole));
+            );
             // the transcription failed: the reader goes no further
             if run.is_err() {
                 x.cancel();
@@ -541,7 +545,8 @@ pub extern "C" fn pkapp_transcribe(
             }
         };
         audio_fn(ctx, duration, fps, peaks.as_ptr(), peaks.len());
-        let (segments, complete) = run?;
+        let (segments, marks, complete) = run?;
+        let language = transcribe::language_of(&l.model.name(), &segments).unwrap_or_default();
         // the diarizer, where it heard the whole recording: not where the
         // switch went off before the end
         let diarizer = match speakers.as_ref().is_some_and(|s| s.heard) {
@@ -557,6 +562,8 @@ pub extern "C" fn pkapp_transcribe(
             stretches: speakers.map(|s| s.stretches).unwrap_or_default(),
             diarizer,
             hidden: false,
+            language,
+            marks,
         };
         // its speakers' clips, while the audio is here: heard once the
         // transcript is kept and shown (pkapp_keep, pkapp_hear)
@@ -877,7 +884,10 @@ pub extern "C" fn pkapp_recent(data: *const c_char) -> *mut c_char {
 /// the file's speakers were given by hand in the transcript this one takes
 /// the place of are this one's (voices::carry, as the window's job). The
 /// list after, {"items"}, and where names were carried, the transcript's
-/// speakers with them: {"carried": {segments, names, stretches}}.
+/// speakers with them: {"carried": {segments, names, stretches}}. With
+/// again (Transcribe again), the transcript it takes the place of is kept
+/// in it as its newest earlier version, where the file has not changed
+/// since, and {"opened": the transcript as pkapp_open_recent gives it}.
 ///
 /// # Safety
 ///
@@ -889,6 +899,7 @@ pub unsafe extern "C" fn pkapp_keep(
     transcript: *const c_char,
     peaks: *const u8,
     n: usize,
+    again: bool,
 ) -> *mut c_char {
     let (data, item) = (PathBuf::from(arg(data)), arg(item));
     let peaks = if peaks.is_null() {
@@ -917,25 +928,38 @@ pub unsafe extern "C" fn pkapp_keep(
                 *of = item.id.clone();
             }
         }
-        recent::add(
-            &data,
-            &recent::Transcript {
-                item,
-                peaks,
-                segments,
-                names,
-                stretches,
-                diarizer: t.diarizer,
-                hidden: t.hidden,
-                marks: Vec::new(),
-                language: String::new(),
-                versions: Vec::new(),
-                passages: Vec::new(),
-            },
-        )?;
+        let old = again
+            .then(|| {
+                recent::list(&data)
+                    .into_iter()
+                    .find(|i| i.path == item.path && i.id != item.id)
+            })
+            .flatten()
+            .and_then(|i| recent::load(&data, &i.id).ok())
+            .filter(|o| !o.item.changed(item.size, item.modified));
+        let mut t = recent::Transcript {
+            item,
+            peaks,
+            segments,
+            names,
+            stretches,
+            diarizer: t.diarizer,
+            hidden: t.hidden,
+            marks: t.marks,
+            language: t.language,
+            versions: Vec::new(),
+            passages: Vec::new(),
+        };
+        if let Some(old) = &old {
+            t.keep(old);
+        }
+        recent::add(&data, &t)?;
         let mut out = listed(&data);
         if let Some(c) = carried {
             out["carried"] = c;
+        }
+        if again {
+            out["opened"] = recent::opened(t);
         }
         Ok(out)
     })
@@ -948,7 +972,60 @@ pub extern "C" fn pkapp_open_recent(data: *const c_char, id: *const c_char) -> *
     let (data, id) = (PathBuf::from(arg(data)), arg(id));
     answer(|| {
         let t = recent::load(&data, &id).map_err(|p| p.line())?;
-        serde_json::to_value(&t).map_err(|e| e.to_string())
+        Ok(recent::opened(t))
+    })
+}
+
+/// A transcript's earlier version n shown in its place, what it showed kept
+/// where n was (recent::use_version): the transcript as pkapp_open_recent
+/// gives it.
+#[unsafe(no_mangle)]
+pub extern "C" fn pkapp_use_version(data: *const c_char, id: *const c_char, n: u32) -> *mut c_char {
+    let (data, id) = (PathBuf::from(arg(data)), arg(id));
+    answer(|| {
+        let t = recent::use_version(&data, &id, n as usize).map_err(|p| p.line())?;
+        Ok(recent::opened(t))
+    })
+}
+
+/// Transcribe again for a passage (recent::hear_again): the transcript id
+/// of the recent list in data, its words from start to end heard again by
+/// the model loaded at handle, told language where it is not "", from the
+/// recording at path; kept with the one before as an earlier version, and
+/// given as pkapp_open_recent gives it. A recording that can't be read is
+/// {"error", "key", "detail"}, as pkapp_transcribe says it.
+#[unsafe(no_mangle)]
+pub extern "C" fn pkapp_hear_again(
+    handle: u64,
+    path: *const c_char,
+    data: *const c_char,
+    id: *const c_char,
+    start: f64,
+    end: f64,
+    language: *const c_char,
+) -> *mut c_char {
+    let (path, data, id, language) = (
+        PathBuf::from(arg(path)),
+        PathBuf::from(arg(data)),
+        arg(id),
+        arg(language),
+    );
+    answer(|| {
+        let l = unsafe { &mut *(handle as usize as *mut Loaded) };
+        let mut t = recent::load(&data, &id).map_err(|p| p.line())?;
+        let g = pktito::Growing::new();
+        if let Err(e) = decode::decode_into(&path, &g) {
+            let p = e.problem();
+            return Ok(json!({ "error": p.line(), "key": p.key, "detail": p.detail }));
+        }
+        let x = g.into_vec();
+        l.asr.set_language(
+            &l.model,
+            (!language.is_empty()).then_some(language.as_str()),
+        );
+        recent::hear_again(&l.model, &mut l.asr, &x, &mut t, start, end)?;
+        recent::put(&data, &t).map_err(|p| p.line())?;
+        Ok(recent::opened(t))
     })
 }
 
