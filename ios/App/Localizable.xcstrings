@@ -1429,6 +1429,54 @@
         }
       }
     },
+    "mark_gap": {
+      "extractionState": "manual",
+      "comment": "Transcribe again (the desktop's redo.*): a passage the model likely failed, as a row in the transcript at its time; the time is a length, 1:12; the desktop's mark.gap",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No words for %1$@ of speech"
+          }
+        }
+      }
+    },
+    "mark_loop": {
+      "extractionState": "manual",
+      "comment": "the desktop's mark.loop",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The same words over and over for %1$@"
+          }
+        }
+      }
+    },
+    "mark_sparse": {
+      "extractionState": "manual",
+      "comment": "the desktop's mark.sparse",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Few words for %1$@ of speech"
+          }
+        }
+      }
+    },
+    "mark_try": {
+      "extractionState": "manual",
+      "comment": "under a mark's line: opens the Transcribe again sheet for that passage; no ellipsis on a phone; the desktop's mark.try",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try another model"
+          }
+        }
+      }
+    },
     "model_file_cant_open": {
       "extractionState": "manual",
       "localizations": {
@@ -2357,6 +2405,222 @@
         }
       }
     },
+    "redo_accuracy": {
+      "extractionState": "manual",
+      "comment": "the dots beside a model, read aloud; the desktop's redo.accuracy",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accuracy %1$lld of 5"
+          }
+        }
+      }
+    },
+    "redo_best": {
+      "extractionState": "manual",
+      "comment": "the desktop's redo.best",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Most accurate in %1$@"
+          }
+        }
+      }
+    },
+    "redo_download_go": {
+      "extractionState": "manual",
+      "comment": "the desktop's redo.download_go",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download and transcribe"
+          }
+        }
+      }
+    },
+    "redo_download_size": {
+      "extractionState": "manual",
+      "comment": "a model's second line: the size of a model not downloaded, 647 MB",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ download"
+          }
+        }
+      }
+    },
+    "redo_go": {
+      "extractionState": "manual",
+      "comment": "the desktop's redo.go",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcribe"
+          }
+        }
+      }
+    },
+    "redo_hearing": {
+      "extractionState": "manual",
+      "comment": "the desktop's redo.hearing",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcribing the passage…"
+          }
+        }
+      }
+    },
+    "redo_installed": {
+      "extractionState": "manual",
+      "comment": "the desktop's redo.installed",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installed"
+          }
+        }
+      }
+    },
+    "redo_kept": {
+      "extractionState": "manual",
+      "comment": "the desktop's redo.kept",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The current version is kept, and you can switch back to it."
+          }
+        }
+      }
+    },
+    "redo_kept_passage": {
+      "extractionState": "manual",
+      "comment": "the desktop's redo.kept_passage",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The rest of the transcript stays as it is. The current version is kept, and you can switch back to it."
+          }
+        }
+      }
+    },
+    "redo_language": {
+      "extractionState": "manual",
+      "comment": "the desktop's redo.language",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Language"
+          }
+        }
+      }
+    },
+    "redo_made": {
+      "extractionState": "manual",
+      "comment": "the sheet's note: the model that made the transcript, then what happens to it; the desktop's redo.made",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ made this transcript."
+          }
+        }
+      }
+    },
+    "redo_models": {
+      "extractionState": "manual",
+      "comment": "the desktop's redo.models",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model"
+          }
+        }
+      }
+    },
+    "redo_more": {
+      "extractionState": "manual",
+      "comment": "the desktop's redo.more",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show %1$lld more"
+          }
+        }
+      }
+    },
+    "redo_none": {
+      "extractionState": "manual",
+      "comment": "the desktop's redo.none",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No other model here transcribes %1$@."
+          }
+        }
+      }
+    },
+    "redo_passage": {
+      "extractionState": "manual",
+      "comment": "the sheet's two-way switch, from a mark: the passage alone, or all of it",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This passage"
+          }
+        }
+      }
+    },
+    "redo_scope": {
+      "extractionState": "manual",
+      "comment": "the desktop's redo.scope",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What to transcribe"
+          }
+        }
+      }
+    },
+    "redo_title": {
+      "extractionState": "manual",
+      "comment": "the transcript's menu item, and the sheet's title; the desktop's redo.title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcribe again"
+          }
+        }
+      }
+    },
+    "redo_whole": {
+      "extractionState": "manual",
+      "comment": "the desktop's redo.whole",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Whole recording"
+          }
+        }
+      }
+    },
     "save_failed": {
       "extractionState": "manual",
       "comment": "the desktop's save.failed",
@@ -3254,6 +3518,53 @@
           "stringUnit": {
             "state": "translated",
             "value": "Not now"
+          }
+        }
+      }
+    },
+    "versions_now": {
+      "extractionState": "manual",
+      "comment": "the desktop's versions.now",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shown now"
+          }
+        }
+      }
+    },
+    "versions_passage": {
+      "extractionState": "manual",
+      "comment": "a version's line for a passage transcribed again: the model, then 3:24 to 4:36; the desktop's versions.passage",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ for %2$@"
+          }
+        }
+      }
+    },
+    "versions_range": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ to %2$@"
+          }
+        }
+      }
+    },
+    "versions_title": {
+      "extractionState": "manual",
+      "comment": "the transcript's menu item and its sheet: the transcripts a Transcribe again replaced",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Earlier versions"
           }
         }
       }

@@ -168,6 +168,41 @@
     <string name="catalog_cohere_nano_about">14 languages, Chinese, Japanese, Korean and Arabic among them</string>
     <string name="catalog_cohere">Cohere 2B</string>
     <string name="catalog_cohere_about">14 languages, larger and more accurate than nano</string>
+    <!-- Transcribe again (the desktop's redo.*): a passage the model likely failed, as a row in the transcript at its time; the time is a length, 1:12 -->
+    <string name="mark_gap">No words for %1$s of speech</string><!-- mark.gap -->
+    <string name="mark_sparse">Few words for %1$s of speech</string><!-- mark.sparse -->
+    <string name="mark_loop">The same words over and over for %1$s</string><!-- mark.loop -->
+    <!-- under a mark's line: opens the Transcribe again sheet for that passage; no ellipsis on a phone -->
+    <string name="mark_try">Try another model</string><!-- mark.try -->
+    <!-- the transcript's menu item, and the sheet's title -->
+    <string name="redo_title">Transcribe again</string><!-- redo.title -->
+    <string name="redo_language">Language</string><!-- redo.language -->
+    <string name="redo_models">Model</string><!-- redo.models -->
+    <string name="redo_scope">What to transcribe</string><!-- redo.scope -->
+    <!-- the sheet's two-way switch, from a mark: the passage alone, or all of it -->
+    <string name="redo_passage">This passage</string>
+    <string name="redo_whole">Whole recording</string><!-- redo.whole -->
+    <!-- a model's second line: the size of a model not downloaded, 647 MB -->
+    <string name="redo_download_size">%1$s download</string>
+    <string name="redo_installed">Installed</string><!-- redo.installed -->
+    <string name="redo_best">Most accurate in %1$s</string><!-- redo.best -->
+    <!-- the dots beside a model, read aloud -->
+    <string name="redo_accuracy">Accuracy %1$d of 5</string><!-- redo.accuracy -->
+    <string name="redo_more">Show %1$d more</string><!-- redo.more -->
+    <string name="redo_none">No other model here transcribes %1$s.</string><!-- redo.none -->
+    <!-- the sheet's note: the model that made the transcript, then what happens to it -->
+    <string name="redo_made">%1$s made this transcript.</string><!-- redo.made -->
+    <string name="redo_kept">The current version is kept, and you can switch back to it.</string><!-- redo.kept -->
+    <string name="redo_kept_passage">The rest of the transcript stays as it is. The current version is kept, and you can switch back to it.</string><!-- redo.kept_passage -->
+    <string name="redo_go">Transcribe</string><!-- redo.go -->
+    <string name="redo_download_go">Download and transcribe</string><!-- redo.download_go -->
+    <string name="redo_hearing">Transcribing the passage…</string><!-- redo.hearing -->
+    <!-- the transcript's menu item and its sheet: the transcripts a Transcribe again replaced -->
+    <string name="versions_title">Earlier versions</string>
+    <string name="versions_now">Shown now</string><!-- versions.now -->
+    <!-- a version's line for a passage transcribed again: the model, then 3:24 to 4:36 -->
+    <string name="versions_passage">%1$s for %2$s</string><!-- versions.passage -->
+    <string name="versions_range">%1$s to %2$s</string>
     <string name="models_downloaded">Downloaded</string>
     <string name="models_open_file">Open a model file…</string>
     <string name="models_using">Using the %1$s model</string>
