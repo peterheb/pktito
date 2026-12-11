@@ -213,12 +213,13 @@ AliceBench is the one number to compare computers by:
 `scripts/alicebench.sh` (`alicebench.ps1` on Windows) downloads LibriVox's
 _Alice's Adventures in Wonderland_, twelve chapters and 2:58:51 as 16 kHz
 FLAC (200 MB, once; on Linux the same samples as 330 MB of WAV, which
-needs no ffmpeg), benches it with the English model, and checks every
+needs no ffmpeg), benches it with the model English starts on (Cohere
+Transcribe 2 nano from 1.0, Parakeet v2 before), and checks every
 chapter's transcript against the one pktito gives on every machine. FLAC
 rather than LibriVox's MP3s, because each OS decodes an MP3 to other
 samples and so to a slightly different transcript, where a FLAC is the
-same samples through all of them. The M4 Pro, in use: 106.1x real time
-(2026-10-23).
+same samples through all of them. The M4 Pro, in use, nano on its CPU:
+319.2x real time (2026-12-11; v2 there was 116.6x).
 
 ## The window's words
 

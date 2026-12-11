@@ -46,7 +46,7 @@ foreach ($c in $chapters) {
     Move-Item -Force "$f.part" $f
 }
 
-$name = 'parakeet-tdt-0.6b-v2'
+$name = 'cohere-transcribe-2.0-nano'
 $models = Join-Path $Dir 'models'
 $model = Join-Path $models "$name.pkf"
 # an older pktito-cli refuses --to on stderr, which Windows PowerShell 5.1

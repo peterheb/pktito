@@ -310,17 +310,18 @@ include!(concat!(env!("OUT_DIR"), "/catalog.rs"));
 /// pktito-tools' conversions of NVIDIA's checkpoints and of Moondream's
 /// Parakeet Ultra, post-trained from NVIDIA's v3 (CC-BY-4.0), with what the
 /// window says of each; what each one does is from its model card.
-/// Parakeet Ultra is the multilingual model from 0.9.9: on FLEURS's 25 languages its word error
-/// rate is 15.8% below v3's (12.62% to 10.62%, better in 23 of them), and on
-/// long recordings 18% below v3's with the retry on (pktito's PKT-47, Studio,
-/// 2026-11-17). English stays v2, which is ahead of Ultra on LibriSpeech
-/// (1.51% to 1.82%).
+/// Parakeet Ultra is the multilingual model from 0.9.9: on FLEURS's 25
+/// languages its word error rate is 15.8% below v3's (12.62% to 10.62%,
+/// better in 23 of them), and on long recordings 18% below v3's with the
+/// retry on (pktito's PKT-47, Studio, 2026-11-17).
 ///
-/// Cohere Transcribe 2 from 1.0: nano fills the languages where it
-/// measures lower than the default's (FLEURS dev: de el es fr it nl pl pt),
-/// and those no Parakeet speaks (ar ja ko vi zh); English stays v2 (1.92%
-/// to nano's 1.96% on LibriSpeech test-clean). The 2B is chosen by hand
-/// alone (models.json's pick; pktito's core/editions.h has the rows).
+/// Cohere Transcribe 2 from 1.0, and English starts on nano, as every
+/// language it writes does on a phone (models.json's picks, PickBench,
+/// 2026-12-10; Peter: in 1.0 everything leans toward nano): on PickBench's
+/// English cells nano's errors are 1.11 of the best's to v2's 1.37. The 2B
+/// is a computer's for Greek, Arabic, Portuguese, Polish and Chinese, where
+/// it makes 20% fewer errors or clearly fewer bad failures; Parakeet v2 is
+/// chosen by hand. The table is pktito's tests/best.tsv.
 pub const CATALOG: &[Entry] = &[
     Entry {
         name: "parakeet-tdt-0.6b-v2",

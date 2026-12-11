@@ -2,8 +2,11 @@
 # AliceBench v1: how fast a computer transcribes, as one number. LibriVox's
 # Alice's Adventures in Wonderland (archive.org, alice_in_wonderland_librivox,
 # public domain), its twelve chapters, 2:58:51 in all, timed by pktito-cli
-# bench with the English model (parakeet-tdt-0.6b-v2); the result is the
-# audio's length over the time it took.
+# bench with the model a first run starts English on (Cohere Transcribe 2
+# nano, cohere-transcribe-2.0-nano, from 1.0; Parakeet v2 before); the
+# result is the audio's length over the time it took. Its references are
+# nano's on the Mac's CPU (2026-12-11), 1.49% of words from v2's, which
+# they replace: a number from before 1.0 is v2's and not comparable.
 #
 #     scripts/alicebench.sh [DIR]
 #
@@ -93,7 +96,7 @@ echo "$chapters" | while read -r stem flac wav _; do
 done
 for stem in $(echo "$chapters" | cut -d' ' -f1); do files="$files $dir/$stem.$format"; done
 
-name=parakeet-tdt-0.6b-v2
+name=cohere-transcribe-2.0-nano
 models=$dir/models
 mac=$([ "$(uname)" = Darwin ] && echo 1 || true)
 cpu=$([ -n "$mac" ] && [ "${ALICEBENCH_CPU:-}" = 1 ] && echo --cpu || true)
