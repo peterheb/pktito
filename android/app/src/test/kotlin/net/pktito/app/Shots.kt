@@ -54,6 +54,8 @@ import androidx.compose.ui.unit.dp
 import java.io.File
 import kotlinx.coroutines.awaitCancellation
 import net.pktito.app.ui.About
+import net.pktito.app.ui.AgainActions
+import net.pktito.app.ui.AgainSheet
 import net.pktito.app.ui.Confirm
 import net.pktito.app.ui.Finder
 import net.pktito.app.ui.Follow
@@ -74,6 +76,7 @@ import net.pktito.app.ui.SpeakerCard
 import net.pktito.app.ui.SpeakersView
 import net.pktito.app.ui.Timebase
 import net.pktito.app.ui.UndoToast
+import net.pktito.app.ui.VersionsSheet
 import net.pktito.app.ui.Work
 import net.pktito.app.ui.WorkActions
 import net.pktito.app.ui.findIn
@@ -242,6 +245,8 @@ class Shots {
         find: Finder = Finder(),
         why: String? = null,
         locate: Boolean = false,
+        marks: List<Mark> = emptyList(),
+        a: WorkActions = actions,
     ) =
         Work(
             name = name,
@@ -264,7 +269,8 @@ class Shots {
             chosen = base,
             find = find,
             hits = if (step == "done") findIn(rows, find.query) else emptyList(),
-            a = actions,
+            a = a,
+            marks = marks,
         )
 
     // the catalog as model.rs has it, nothing downloaded, or the English model here
@@ -757,7 +763,7 @@ class Shots {
     // the count is a link in its card's words, a node of its own under them
     private val languagesOpen = {
         compose
-            .onNodeWithText("25 European languages", substring = true, useUnmergedTree = true)
+            .onNodeWithText("24 European languages", substring = true, useUnmergedTree = true)
             .onChildren()
             .onFirst()
             .performClick()
@@ -2072,6 +2078,138 @@ class Shots {
                         false,
                         retiredBy = "parakeet-tdt-0.6b-v3",
                     )
+            )
+        }
+
+    // Transcribe again (Again.kt): a mark between the rows, 1:12 of speech with no words, and the
+    // transcript's More with Transcribe again in it; the sheet from the mark, its passage, and from
+    // the menu, the whole recording; a model downloading for it; and Earlier versions. The models
+    // and their error rates are models.json's (2026-12-08): English all five dots
+    private val unheard =
+        listOf(Mark(segments[3].start - 0.2, segments[3].start + 72.0, 72.0, listOf("gap")))
+    private val againWork =
+        WorkActions({}, {}, {}, {}, {}, {}, { _, _ -> }, {}, {}, again = {}, versions = {})
+
+    private fun redoOffer(
+        name: String,
+        key: String,
+        langs: List<String>,
+        bytes: Long,
+        have: Boolean,
+        vararg m: Pair<String, Double>,
+    ) =
+        Offer(
+            name,
+            key,
+            langs,
+            "",
+            "cpu",
+            if (have) Runs("cpu", File("$name.pkf"), null) else null,
+            null,
+            if (have) null else Get(Get.DOWNLOAD, bytes, 0, listOf("whole")),
+            bytes,
+            emptyList(),
+            Part(File("$name.pkf"), bytes, ""),
+            taken = if (have) bytes else 0,
+            measured = m.toMap(),
+        )
+
+    private val redoOffers =
+        listOf(
+            redoOffer(
+                "parakeet-tdt-0.6b-v2",
+                "english",
+                listOf("en"),
+                624_480_196,
+                true,
+                "en" to 0.0192,
+            ),
+            redoOffer(
+                "parakeet-ultra",
+                "multilingual",
+                languages,
+                647_552_772,
+                false,
+                "en" to 0.0204,
+                "el" to 0.335,
+            ),
+            redoOffer(
+                "cohere-transcribe-2.0-nano",
+                "cohere-nano",
+                listOf("en", "el", "fr", "zh", "ja", "ko", "ar"),
+                502_011_204,
+                true,
+                "en" to 0.0196,
+                "el" to 0.084,
+            ),
+            redoOffer(
+                "cohere-transcribe-2.0",
+                "cohere",
+                listOf("en", "el", "fr", "zh", "ja", "ko", "ar"),
+                2_224_681_476,
+                false,
+                "en" to 0.0168,
+                "el" to 0.0488,
+            ),
+        )
+
+    private val sheetUp = { compose.onAllNodes(isDialog()).onFirst() }
+
+    @Composable
+    private fun againSheet(mark: Mark?, d: Download? = null, hearing: Boolean = false) {
+        work("done", 1.0, marks = unheard, a = againWork)
+        AgainSheet(
+            mark,
+            redoOffers,
+            "cohere-transcribe-2.0-nano",
+            "en",
+            d,
+            hearing,
+            compact = true,
+            AgainActions({ _, _, _ -> }, {}, {}, {}, {}),
+        )
+    }
+
+    @Test
+    fun againMark() =
+        shot("again-mark", false) { work("done", 1.0, marks = unheard, a = againWork) }
+
+    @Test
+    fun againMarkDark() =
+        shot("again-mark", true) { work("done", 1.0, marks = unheard, a = againWork) }
+
+    @Test
+    fun againMarkWide() =
+        shot("again-mark", false, wide = true) { work("done", 1.0, marks = unheard, a = againWork) }
+
+    @Test
+    fun againPassage() = shot("again-passage", false, act = sheetUp) { againSheet(unheard[0]) }
+
+    @Test
+    fun againPassageDark() = shot("again-passage", true, act = sheetUp) { againSheet(unheard[0]) }
+
+    @Test fun againWhole() = shot("again-whole", false, act = sheetUp) { againSheet(null) }
+
+    @Test
+    fun againHearing() =
+        shot("again-hearing", false, act = sheetUp) { againSheet(unheard[0], hearing = true) }
+
+    @Test
+    fun againXa() =
+        shot("again-passage", false, xa = true, act = sheetUp) { againSheet(unheard[0]) }
+
+    @Test
+    fun againVersions() =
+        shot("again-versions", false, act = sheetUp) {
+            work("done", 1.0, a = againWork)
+            VersionsSheet(
+                "parakeet-tdt-0.6b-v2",
+                listOf(Passage(40.0, 112.0, "cohere-transcribe-2.0-nano")),
+                listOf(Earlier("cohere-transcribe-2.0-nano", 1_765_400_000, emptyList())),
+                redoOffers,
+                compact = true,
+                {},
+                {},
             )
         }
 }

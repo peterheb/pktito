@@ -323,24 +323,27 @@ object Recents {
      * A finished transcript at the top of the list, in place of an earlier one of the same file, as
      * the desktop keeps one (main.rs, job): item, the list's fields; transcript,
      * Engine.transcribe's; peaks, its loudness. On the transcription's thread; the list is the
-     * screen's once it is posted, and the copies of those it let go go then. What it gives: the
-     * transcript's speakers with the names an earlier transcript of the file gave them by hand
-     * ({segments, names, stretches}; voices.rs, carry), null where it had none to give.
+     * screen's once it is posted, and the copies of those it let go go then. What it gives, as
+     * Engine.keep gives it: under "carried", the transcript's speakers with the names an earlier
+     * transcript of the file gave them by hand ({segments, names, stretches}; voices.rs, carry);
+     * with again (Transcribe again), the transcript it replaced kept in it as an earlier version,
+     * and under "opened", the transcript as kept.
      */
     fun keep(
         context: Context,
         item: JSONObject,
         transcript: String,
         peaks: ByteArray,
-    ): JSONObject? {
-        val kept = JSONObject(Engine.keep(data(context), item.toString(), transcript, peaks, false))
+        again: Boolean = false,
+    ): JSONObject {
+        val kept = JSONObject(Engine.keep(data(context), item.toString(), transcript, peaks, again))
         val list = parse(kept.getJSONArray("items").toString())
         main.post {
             items = list
             drop(context, list)
             release(context, list)
         }
-        return kept.optJSONObject("carried")
+        return kept
     }
 
     /** A transcript of the list as it is kept, for Transcriber.reopen. */

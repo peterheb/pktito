@@ -226,6 +226,10 @@ struct Work: View {
             Rows(
                 rows: rows, review: review, marks: marks, hits: hits, view: view,
                 stats: stats(review), edge: edge, jump: jumped, scrub: scrubbed,
+                // a finished transcript's, and not with Only matches, whose
+                // rows are the search's
+                unheard: review && view == nil ? t.marks : [],
+                onTry: { s.again = Again.Open(mark: $0) },
                 speakers: Rows.Voices(
                     turns: turns, editable: review && spoken, present: present, names: t.names,
                     recognized: recd, joined: spk.joined,
@@ -406,11 +410,15 @@ private struct Header: View {
 
     private var name: some View {
         let t = Transcriber.shared
-        return HStack(spacing: 10) {
-            // a file's name: one line, cut in the middle, which keeps its extension
-            Text(t.name).pk(PkType.ui).foregroundStyle(Pk.ink).lineLimit(1).truncationMode(.middle)
-            // until the ring has progress: reading, the model loading, the first chunk
-            if t.running && !(t.step == .transcribing && t.done > 0) { Spinner() }
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 10) {
+                // a file's name: one line, cut in the middle, which keeps its extension
+                Text(t.name).pk(PkType.ui).foregroundStyle(Pk.ink).lineLimit(1)
+                    .truncationMode(.middle)
+                // until the ring has progress: reading, the model loading, the first chunk
+                if t.running && !(t.step == .transcribing && t.done > 0) { Spinner() }
+            }
+            if t.step == .done, let made = t.transcript?.model, !t.id.isEmpty { Made(model: made) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -426,6 +434,37 @@ private struct Header: View {
             IconButton(icon: .copy, label: L("copy_text")) { s.copy() }
             ShareAs().fixedSize()
         }
+    }
+}
+
+/// Under a finished transcript's name, its language and the model that made
+/// it (the mocks' "English · Cohere nano"; the desktop's #made), a menu:
+/// Transcribe again, the whole recording with another model (Again), and
+/// where it has them, its earlier versions (VersionsSheet).
+private struct Made: View {
+    let model: String
+
+    var body: some View {
+        let t = Transcriber.shared
+        let s = AppState.shared
+        let words =
+            ([t.language].filter { !$0.isEmpty }.map(languageName)
+            + [Models.shared.labelOf(model)]).joined(separator: dot)
+        Menu {
+            Button(L("redo_title")) { s.again = Again.Open(mark: nil) }
+            if !t.earlier.isEmpty {
+                Button(L("versions_title")) { s.versions = true }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(words).font(PkType.small.font(14)).lineLimit(1)
+                PkIcon.down.frame(width: 14, height: 14)
+            }
+            .foregroundStyle(Pk.inkMuted)
+            .frame(minHeight: 28)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(words)
     }
 }
 
@@ -702,8 +741,17 @@ private struct Rows: View {
     /// the waveform's seeks so far, each a jump to bring into sight (Work)
     let jump: Int
     let scrub: Scrub
+    /// the passages where the model likely failed, each before the first row
+    /// that starts in or after it (app.js, rowsHtml), with Try another model
+    let unheard: [Unheard]
+    let onTry: (Unheard) -> Void
     let speakers: Voices
     let seek: (Double, Bool) -> Void
+
+    /// The marks before row i: those from the start of the row before it on.
+    private func unheard(before i: Int) -> [Unheard] {
+        unheard.filter { $0.start <= rows[i].start && (i == 0 || $0.start > rows[i - 1].start) }
+    }
 
     /// The speakers as the rows show them (Work): the turns, a second voice
     /// heard; whether a sentence's speaker can be changed, the names shown
@@ -862,6 +910,11 @@ private struct Rows: View {
                                     last: i == rows.count - 1
                                         || v.heard?.speaker(rows[i + 1]) != n || to)
                             }
+                        ForEach(unheard(before: i), id: \.self) { k in
+                            MarkRow(
+                                mark: k, base: base, inset: SegRow.inset,
+                                seek: { seek(k.start, false) }, onTry: { onTry(k) })
+                        }
                         SegRow(
                             s: s, index: i, now: now,
                             word: now
@@ -888,6 +941,13 @@ private struct Rows: View {
                         .onDisappear {
                             if drawn.frames[i]?.only == (view != nil) { drawn.frames[i] = nil }
                         }
+                    }
+                    // the marks after the last row's start
+                    ForEach(unheard.filter { $0.start > (rows.last?.start ?? -1) }, id: \.self) {
+                        k in
+                        MarkRow(
+                            mark: k, base: base, inset: SegRow.inset,
+                            seek: { seek(k.start, false) }, onTry: { onTry(k) })
                     }
                     // with Only matches and nothing found, where the sentences would be
                     if view?.isEmpty == true {

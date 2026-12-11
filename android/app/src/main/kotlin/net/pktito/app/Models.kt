@@ -90,6 +90,12 @@ class Offer(
      * own.
      */
     val retiredBy: String? = null,
+    /**
+     * Its error rate in each language it was measured in, a fraction (models.json's measured;
+     * 0.0192 is 1.92%): what Transcribe again ranks the models of a language by, and its dots
+     * (Redo).
+     */
+    val measured: Map<String, Double> = emptyMap(),
 ) {
     val have: Boolean
         get() = runs != null
@@ -241,6 +247,12 @@ object Models {
             whole,
             retiredBy =
                 o.optString("retired_by").takeUnless { o.isNull("retired_by") || it.isEmpty() },
+            measured =
+                o.optJSONArray("measured")?.let { m ->
+                    (0 until m.length()).associate { i ->
+                        m.getJSONArray(i).let { it.getString(0) to it.getDouble(1) }
+                    }
+                } ?: emptyMap(),
         )
     }
 

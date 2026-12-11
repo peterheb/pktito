@@ -296,6 +296,10 @@ final class Downloads {
     /// the bytes each of the download's files has so far
     private var got: [String: Int64] = [:]
     private var speedometer = Speed()
+    /// the model downloading for Transcribe again, for that run alone: here,
+    /// it is not made the model in use, as the desktop's download_model with
+    /// only (main.rs), and nothing is said of it (Again)
+    private(set) var only: String?
 
     var running: Bool { work != nil }
 
@@ -349,11 +353,12 @@ final class Downloads {
     /// Speakers switch does not stop a first transcript for a download of its
     /// own (Peter on his S25, 2026-12-06). Kept in the defaults, for a
     /// download that ends after the app was away and came back.
-    func start(_ o: Offer, speakers: Bool? = nil) {
+    func start(_ o: Offer, speakers: Bool? = nil, only: Bool = false) {
         if running {
             wait?.cancel()
             return
         }
+        self.only = only ? o.name : nil
         if let speakers { UserDefaults.standard.set(speakers, forKey: "downloadThenSpeakers") }
         pausing = false
         UserDefaults.standard.set(o.name, forKey: "downloading")
@@ -409,6 +414,7 @@ final class Downloads {
         forget(name)
         UserDefaults.standard.removeObject(forKey: "downloadThenSpeakers")
         state = nil
+        only = nil
         Models.shared.refresh()
     }
 
@@ -521,6 +527,12 @@ final class Downloads {
         // a retired model's successor takes its place in refresh, which
         // says so itself (Models.retire)
         let upgrade = name == Models.shared.successor
+        // Transcribe again's: here for its run, which goes on (Again)
+        if only == name {
+            only = nil
+            Models.shared.refresh()
+            return
+        }
         if first && !upgrade { Models.shared.use(name) } else { Models.shared.refresh() }
         if !upgrade, let o = Models.shared.offer(name) {
             Models.shared.news = L("models_ready", label(o.key))

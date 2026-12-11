@@ -1689,6 +1689,18 @@
         }
       }
     },
+    "more_options": {
+      "extractionState": "manual",
+      "comment": "the transcript's menu button, read aloud: Transcribe again and Earlier versions",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More options"
+          }
+        }
+      }
+    },
     "no_model": {
       "extractionState": "manual",
       "localizations": {

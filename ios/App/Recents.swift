@@ -20,9 +20,36 @@ struct RecentItem: Codable, Identifiable, Hashable {
     var modified: UInt64 = 0
 }
 
+/// A passage of a transcript a model heard again (recent.rs, Passage).
+struct Passage: Decodable, Hashable {
+    let start: Double
+    let end: Double
+    let model: String
+}
+
+/// An earlier version of a transcript, as the list gives it to choose
+/// among (recent.rs, Shown): its model, when it was made, and the passages
+/// another model heard again in it.
+struct Earlier: Decodable, Hashable {
+    let model: String
+    let finished: UInt64
+    var passages: [Passage] = []
+
+    enum Keys: String, CodingKey { case model, finished, passages }
+
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: Keys.self)
+        model = try c.decode(String.self, forKey: .model)
+        finished = try c.decode(UInt64.self, forKey: .finished)
+        passages = try c.decodeIfPresent([Passage].self, forKey: .passages) ?? []
+    }
+}
+
 /// A transcript of the list opened again: its item, its loudness and its
 /// segments, and with speakers their names, stretches and the diarizer
-/// that found them (recent.rs, Transcript).
+/// that found them (recent.rs, Transcript); the passages where the model
+/// likely failed and its words' language; and Transcribe again's: the
+/// passages heard again in it, and its earlier versions (recent.rs, opened).
 struct RecentTranscript: Decodable {
     let item: RecentItem
     let peaks: [UInt8]
@@ -31,8 +58,15 @@ struct RecentTranscript: Decodable {
     let stretches: [Stretch]
     let diarizer: String
     let hidden: Bool
+    let marks: [Unheard]
+    let language: String
+    let passages: [Passage]
+    let earlier: [Earlier]
 
-    enum Keys: String, CodingKey { case peaks, segments, names, stretches, diarizer, hidden }
+    enum Keys: String, CodingKey {
+        case peaks, segments, names, stretches, diarizer, hidden, marks, language, passages,
+            earlier
+    }
 
     init(from d: Decoder) throws {
         item = try RecentItem(from: d)
@@ -43,6 +77,10 @@ struct RecentTranscript: Decodable {
         stretches = try c.decodeIfPresent([Stretch].self, forKey: .stretches) ?? []
         diarizer = try c.decodeIfPresent(String.self, forKey: .diarizer) ?? ""
         hidden = try c.decodeIfPresent(Bool.self, forKey: .hidden) ?? false
+        marks = try c.decodeIfPresent([Unheard].self, forKey: .marks) ?? []
+        language = try c.decodeIfPresent(String.self, forKey: .language) ?? ""
+        passages = try c.decodeIfPresent([Passage].self, forKey: .passages) ?? []
+        earlier = try c.decodeIfPresent([Earlier].self, forKey: .earlier) ?? []
     }
 }
 
@@ -172,6 +210,9 @@ final class Recents {
     struct Kept {
         var moved: URL?
         var carried: Carried?
+        /// with again, the transcript as the list opens it, the one it took
+        /// the place of kept in it as an earlier version
+        var opened: RecentTranscript?
     }
     struct Carried: Decodable {
         let segments: [Segment]
@@ -183,10 +224,13 @@ final class Recents {
     /// one of the same file; its recording kept with it: one sent to pktito
     /// moved from incoming/ to copies/, else its bookmark. Off the main
     /// thread, where the transcription ends; where the recording is now, if
-    /// it moved.
+    /// it moved. With again (Transcribe again), the transcript it takes the
+    /// place of is kept in it as an earlier version (ios.rs, pkapp_keep), and
+    /// a copy the recording is goes to the new transcript's place in
+    /// copies/: the old one's goes with it from the list (prune).
     nonisolated static func keep(
         _ item: RecentItem, transcript: Transcript, peaks: [UInt8], recording: URL,
-        bookmark: Data?
+        bookmark: Data?, again: Bool = false
     ) -> Kept {
         guard let itemJSON = try? JSONEncoder().encode(item),
             let tJSON = try? JSONEncoder().encode(transcript)
@@ -200,6 +244,13 @@ final class Recents {
             if (try? fm.moveItem(at: recording.deletingLastPathComponent(), to: dst)) != nil {
                 kept.moved = dst.appendingPathComponent(recording.lastPathComponent)
             }
+        } else if again,
+            recording.standardizedFileURL.path.hasPrefix(copies.standardizedFileURL.path + "/")
+        {
+            let dst = copies.appendingPathComponent(item.id, isDirectory: true)
+            if (try? fm.moveItem(at: recording.deletingLastPathComponent(), to: dst)) != nil {
+                kept.moved = dst.appendingPathComponent(recording.lastPathComponent)
+            }
         } else if let bookmark {
             try? fm.createDirectory(at: bookmarks, withIntermediateDirectories: true)
             try? bookmark.write(to: bookmarks.appendingPathComponent(item.id))
@@ -208,16 +259,20 @@ final class Recents {
             String(decoding: itemJSON, as: UTF8.self).withCString { i in
                 String(decoding: tJSON, as: UTF8.self).withCString { t in
                     peaks.withUnsafeBufferPointer { p in
-                        pkapp_keep(d, i, t, p.baseAddress, p.count, false)
+                        pkapp_keep(d, i, t, p.baseAddress, p.count, again)
                     }
                 }
             }
         }
         if let out {
-            struct Answer: Decodable { let carried: Carried? }
-            kept.carried =
-                (try? JSONDecoder().decode(Answer.self, from: Data(bytes: out, count: strlen(out))))?
-                .carried
+            struct Answer: Decodable {
+                let carried: Carried?
+                let opened: RecentTranscript?
+            }
+            let a = try? JSONDecoder().decode(
+                Answer.self, from: Data(bytes: out, count: strlen(out)))
+            kept.carried = a?.carried
+            kept.opened = a?.opened
             pkapp_free_string(out)
         }
         Task { @MainActor in

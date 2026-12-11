@@ -346,7 +346,8 @@ pub extern "system" fn Java_net_pktito_app_Engine_npu<'a>(
 /// (ios.rs). Stopped (Engine.stop) before or while the recording is read,
 /// it is a transcript of nothing, not complete, with no duration. With
 /// voices, the folder of the recent list, a complete transcript's speakers
-/// are cut for Engine.hear (stash).
+/// are cut for Engine.hear (stash). language, where it is not "", is told to
+/// a model that takes one (Transcribe again), as the window's job tells it.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_net_pktito_app_Engine_transcribe<'a>(
     mut unowned: EnvUnowned<'a>,
@@ -357,12 +358,21 @@ pub extern "system" fn Java_net_pktito_app_Engine_transcribe<'a>(
     name: JString<'a>,
     kept: JObject<'a>,
     voices: JString<'a>,
+    language: JString<'a>,
     progress: JObject<'a>,
 ) -> JObject<'a> {
     unowned
         .with_env(|env| -> jni::errors::Result<JObject<'a>> {
             let l = unsafe { &mut *(handle as *mut Loaded) };
             let kept = kept_as(env, &kept)?;
+            // Transcribe again's language, told to a model that takes one;
+            // "" for each chunk's own, set every run so that a language told
+            // once is not the next run's
+            let language = language.try_to_string(env)?;
+            l.asr.set_language(
+                &l.model,
+                (!language.is_empty()).then_some(language.as_str()),
+            );
             let mut d = (diar != 0).then(|| unsafe { &mut *(diar as *mut DiarLoaded) });
             // the diarizer's model's name, which the JSON names
             let heard_by = d.as_ref().map(|d| d.model.name()).unwrap_or_default();

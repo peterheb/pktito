@@ -451,6 +451,7 @@ pub extern "C" fn pkapp_transcribe(
     path: *const c_char,
     name: *const c_char,
     voices: *const c_char,
+    language: *const c_char,
     ctx: *mut c_void,
     audio_fn: extern "C" fn(*mut c_void, f64, f64, *const u8, usize),
     update_fn: extern "C" fn(*mut c_void, f64, *const c_char),
@@ -458,8 +459,16 @@ pub extern "C" fn pkapp_transcribe(
     let path = PathBuf::from(arg(path));
     let name = arg(name);
     let voices = arg(voices);
+    let language = arg(language);
     answer(|| {
         let l = unsafe { &mut *(handle as usize as *mut Loaded) };
+        // Transcribe again's language, told to a model that takes one; "" for
+        // each chunk's own, set every run so that a language told once is
+        // not the next run's
+        l.asr.set_language(
+            &l.model,
+            (!language.is_empty()).then_some(language.as_str()),
+        );
         let mut d = (diar != 0).then(|| unsafe { &mut *(diar as usize as *mut DiarLoaded) });
         // the diarizer's model's name, which the JSON names
         let heard_by = d.as_ref().map(|d| d.model.name()).unwrap_or_default();

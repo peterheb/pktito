@@ -3,10 +3,7 @@ import SwiftUI
 /// The system's language, which a model of several may speak.
 private var ownLanguage: String { Locale.current.language.languageCode?.identifier ?? "en" }
 
-/// A language's name in English, the screen's language (app.js, langName).
-private func languageName(_ code: String) -> String {
-    Locale(identifier: "en").localizedString(forLanguageCode: code) ?? code
-}
+/// (languageName: Again.swift's, the screen's language, English.)
 
 /// The setup screen (ui/app.js, renderSetup; Android's Setup.kt): choose a
 /// speech model and download it, or use a model file of one's own; a

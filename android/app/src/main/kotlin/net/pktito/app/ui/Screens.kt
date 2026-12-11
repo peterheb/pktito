@@ -128,6 +128,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import net.pktito.app.Mark
 import net.pktito.app.R
 import net.pktito.app.Recents
 import net.pktito.app.Seg
@@ -896,6 +897,13 @@ class WorkActions(
     val setBase: (Timebase) -> Unit,
     /** Only matches turned, the reader kept on their sentence (MainActivity) */
     val only: () -> Unit = {},
+    /**
+     * Transcribe again (Again.kt): from the menu, the whole recording (null mark), or from a mark's
+     * Try another model, its passage first; null where the screen offers none
+     */
+    val again: ((Mark?) -> Unit)? = null,
+    /** Earlier versions, where Transcribe again has replaced the transcript; null for none */
+    val versions: (() -> Unit)? = null,
 )
 
 /** The formats Share offers, the desktop's Save as's, in its order. */
@@ -955,6 +963,8 @@ fun Work(
     spk: SpeakersView = SpeakersView.NONE,
     /** with Only matches, the rows shown (Find.kt, shownRows); null for all */
     view: IntArray? = null,
+    /** the passages where the model likely failed, between the rows once it is done (MarkRow) */
+    marks: List<Mark> = emptyList(),
 ) {
     val p = pk
     // the file's times written with its length's hours
@@ -1034,6 +1044,7 @@ fun Work(
                     if (review && rows.isNotEmpty()) {
                         IconBtn(Icons.copy, stringResource(R.string.copy_text), a.copy)
                         ShareAs(name, times, a)
+                        More(name, a)
                     }
                 }
             if (step != "error" && !makeRoom)
@@ -1184,6 +1195,7 @@ fun Work(
                 spk,
                 compact,
                 view,
+                if (step == "done") marks else emptyList(),
             ) {
                 if (find.typing) find.keys = Keys.Drop
             }
@@ -1413,6 +1425,38 @@ private fun SpeakersLine(
  * shares: on one a transcript goes to another app, Drive or a chat or mail, far more often than to
  * a folder. Ctrl+S still saves, where there are keys.
  */
+/**
+ * More for the transcript: Transcribe again with the whole recording, and Earlier versions where it
+ * replaced one (the desktop's name menu, app.js versionsMenu, and its Transcribe again…).
+ */
+@Composable
+private fun More(name: String, a: WorkActions) {
+    val again = a.again ?: return
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconBtn(
+            Icons.dots,
+            stringResource(R.string.more_options),
+            { open = true },
+            // the last dot's ink on the screen's edge (Icons.dots: 3.6 from it)
+            Modifier.hang(end = inkInset(3.6f)),
+            kind = Kind.Ghost,
+        )
+        Menu(open, { open = false }) {
+            Item(stringResource(R.string.redo_title), null) {
+                open = false
+                again(null)
+            }
+            a.versions?.let { v ->
+                Item(stringResource(R.string.versions_title), null) {
+                    open = false
+                    v()
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun ShareAs(name: String, times: Boolean, a: WorkActions) {
     var open by remember { mutableStateOf(false) }
@@ -1470,6 +1514,8 @@ private fun Rows(
      * then those rows alone, the n-th item the n-th of them (MainActivity, itemOf).
      */
     view: IntArray? = null,
+    /** the passages where the model likely failed, each before the first row after its start */
+    unheard: List<Mark> = emptyList(),
     /** a finger on the list: the Find field lets go of the keys (Finder.typing) */
     letGo: () -> Unit = {},
 ) {
@@ -1618,6 +1664,28 @@ private fun Rows(
                     }
                 items(view?.size ?: rows.size, key = { k -> keys[view?.get(k) ?: k] }) { k ->
                     val i = view?.get(k) ?: k
+                    // the marks before this row, and after the last row those after it: not
+                    // with Only matches, whose rows are matches alone (app.js, rowsHtml)
+                    val mine =
+                        if (view != null || unheard.isEmpty()) emptyList()
+                        else
+                            unheard.filter { m ->
+                                m.start <= rows[i].start + 1e-3 &&
+                                    (i == 0 || m.start > rows[i - 1].start + 1e-3)
+                            }
+                    val after =
+                        if (view != null || i != rows.lastIndex) emptyList()
+                        else unheard.filter { it.start > rows[i].start + 1e-3 }
+                    val markRow =
+                        @Composable { m: Mark ->
+                            MarkRow(
+                                m,
+                                base.at(m.start),
+                                column,
+                                onPlay = { a.seek(m.start, true) },
+                                onTry = { a.again?.invoke(m) },
+                            )
+                        }
                     val s = rows[i]
                     val now = i == current
                     val word = if (now) s.words.indexOfLast { it.start <= position + 1e-3 } else -1
@@ -1677,28 +1745,32 @@ private fun Rows(
                                 }
                             }
                     ) {
-                        SegRow(
-                            s,
-                            now,
-                            word,
-                            marks[i],
-                            at,
-                            shown,
-                            column,
-                            review,
-                            base,
-                            selection,
-                            turn
-                                ?: said
-                                    ?.takeIf { opens }
-                                    ?.let { Speakers.Turn(i, i, it, s.start, s.end) },
-                            line,
-                            spk,
-                            compact,
-                            k == 0,
-                            from,
-                        ) {
-                            a.seek(s.start, true)
+                        Column {
+                            for (m in mine) markRow(m)
+                            SegRow(
+                                s,
+                                now,
+                                word,
+                                marks[i],
+                                at,
+                                shown,
+                                column,
+                                review,
+                                base,
+                                selection,
+                                turn
+                                    ?: said
+                                        ?.takeIf { opens }
+                                        ?.let { Speakers.Turn(i, i, it, s.start, s.end) },
+                                line,
+                                spk,
+                                compact,
+                                k == 0,
+                                from,
+                            ) {
+                                a.seek(s.start, true)
+                            }
+                            for (m in after) markRow(m)
                         }
                     }
                 }

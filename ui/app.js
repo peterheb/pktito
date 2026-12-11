@@ -1031,13 +1031,20 @@ const redoLangs = () =>
 
 /* The models offered for lang, the most accurate first, and the one that
    made the transcript, which is not offered. */
+// The most dots first, and among models with as many, one already here, then
+// the smaller, then the fewer errors: dots a point apart are as good as each
+// other, and in 1.0 every choice leans toward the smaller model (Peter,
+// 2026-12-11); ranked by errors alone, English opened on the 2B, a 2.2 GB
+// download, over installed models with five dots too.
 function redoModels(lang) {
   return st.catalog
     .filter((m) => m.languages.includes(lang) && m.name !== redo.f.model)
     .sort(
       (a, b) =>
-        (errOf(a, lang) ?? Infinity) - (errOf(b, lang) ?? Infinity) ||
-        a.bytes - b.bytes,
+        dotsOf(b, lang) - dotsOf(a, lang) ||
+        b.have - a.have ||
+        a.bytes - b.bytes ||
+        (errOf(a, lang) ?? Infinity) - (errOf(b, lang) ?? Infinity),
     );
 }
 
@@ -1083,8 +1090,13 @@ function renderRedo() {
   const at = models.findIndex((m) => m.name === redo.pick);
   const shown = redo.more ? models : models.slice(0, Math.max(2, at + 1));
   const going = !!redo.dl || !!redo.busy;
-  const rows = shown.map((m, i) => {
-    const best = i === 0 && errOf(m, lang) != null;
+  // the model of the catalog with the fewest errors in lang, wherever the
+  // ranking puts it: first is not always the most accurate (redoModels)
+  const least = Math.min(
+    ...st.catalog.map((x) => errOf(x, lang)).filter((x) => x != null),
+  );
+  const rows = shown.map((m) => {
+    const best = errOf(m, lang) === least;
     const sub = [
       best && t("redo.best", { language: langName(lang) }),
       m.have && t("redo.installed"),

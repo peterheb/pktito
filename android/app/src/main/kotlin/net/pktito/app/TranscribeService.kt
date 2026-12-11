@@ -107,12 +107,18 @@ class TranscribeService : Service() {
 
     private fun transcribe(uri: Uri) {
         val start = SystemClock.elapsedRealtime()
-        if (!Transcriber.loaded(this)) {
+        // Transcribe again with the whole recording: its model for this run alone
+        // (Transcriber.Again), read once
+        val again = Transcriber.again
+        Transcriber.again = null
+        val chosen = again?.model
+        val told = again?.language ?: ""
+        if (!Transcriber.loaded(this, chosen)) {
             Transcriber.post { step = "loading" }
-            Transcriber.model(this)
+            Transcriber.model(this, chosen)
             Transcriber.post { step = "reading" }
         }
-        val handle = Transcriber.model(this)
+        val handle = Transcriber.model(this, chosen)
         val notes = getSystemService(NotificationManager::class.java)
         // set by begin, before this thread
         val id = Transcriber.id
@@ -132,7 +138,14 @@ class TranscribeService : Service() {
         var loudness = ByteArray(0)
         // a recording shared or opened with pktito, which Android takes the
         // access to back once the task ends, played from a copy (Recents.copy)
-        val copy = Recents.copy(this, uri, id)
+        // or, transcribed again, the copy the transcript it replaces played from, whose
+        // access may be long gone: this one's now, as that one goes from the list (recent.rs, add)
+        val moved =
+            again
+                ?.let { Recents.copyOf(this, it.from) }
+                ?.takeIf { it.isFile }
+                ?.let { f -> Recents.copyOf(this, id).takeIf { f.renameTo(it) } }
+        val copy = moved ?: Recents.copy(this, uri, id)
         val (size, modified) = if (copy != null) copy.length() to 0L else Recents.stamp(this, uri)
         // its samples kept, or read from where they were (audiocache.rs)
         val kept = Recents.kept(this, id, uri)
@@ -206,12 +219,12 @@ class TranscribeService : Service() {
             val t =
                 if (diarizer == null) {
                     began = SystemClock.elapsedRealtime()
-                    Engine.transcribe(handle, 0L, pfd.fd, name, kept, "", progress)
+                    Engine.transcribe(handle, 0L, pfd.fd, name, kept, "", told, progress)
                 } else
                     Speakers.with(this, diarizer) { diar ->
                         began = SystemClock.elapsedRealtime()
                         // its speakers' clips cut for Voices.hear, below
-                        Engine.transcribe(handle, diar, pfd.fd, name, kept, voices, progress)
+                        Engine.transcribe(handle, diar, pfd.fd, name, kept, voices, told, progress)
                     }
             val o = JSONObject(t)
             val complete = o.getBoolean("complete")
@@ -245,12 +258,16 @@ class TranscribeService : Service() {
                             .put("modified", modified)
                     // the names its speakers were given by hand in the transcript of this
                     // file it takes the place of
-                    Recents.keep(this, item, t, loudness)?.let { c ->
+                    val kept = Recents.keep(this, item, t, loudness, again != null)
+                    kept.optJSONObject("carried")?.let { c ->
                         o.put("segments", c.getJSONArray("segments"))
                         o.put("names", c.getJSONArray("names"))
                         o.put("stretches", c.getJSONArray("stretches"))
                         carried = true
                     }
+                    // the transcript it replaced, kept in it (Transcribe again)
+                    val was = Earlier.parse(kept.optJSONObject("opened")?.optJSONArray("earlier"))
+                    Transcriber.post { earlier = was }
                     listed = true
                 } catch (e: Exception) {
                     Log.w(TAG, "keeping $name on the recent list", e)
@@ -264,7 +281,13 @@ class TranscribeService : Service() {
                 o.optJSONArray("names")?.let { a -> (0 until a.length()).map { a.getString(it) } }
                     ?: emptyList()
             val json = if (carried) o.toString() else t
+            val made = o.getString("model")
+            val said = o.optString("language")
+            val unheard = Mark.parse(o.optJSONArray("marks"))
             Transcriber.post {
+                model = made
+                language = said
+                marks = unheard
                 segments.clear()
                 segments.addAll(final)
                 names = given

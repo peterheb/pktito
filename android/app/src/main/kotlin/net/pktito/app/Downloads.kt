@@ -125,8 +125,19 @@ object Downloads {
     val faster: Boolean
         get() =
             state?.let { d ->
-                Models.offers.find { it.name == d.name }?.have == true || d.name == Models.successor
+                Models.offers.find { it.name == d.name }?.have == true ||
+                    d.name == Models.successor ||
+                    d.name == only
             } == true
+
+    /**
+     * The model downloading for Transcribe again, whose sheet shows how it goes and runs it once it
+     * is here, for that run alone: the model in use stays in use, as the desktop's download_model
+     * with only (main.rs). Kept in the preferences (ONLY), for a job Android started again in a new
+     * process. Null for none.
+     */
+    var only by mutableStateOf<String?>(null)
+    private const val ONLY = "downloadOnly"
 
     /**
      * Whether the download shown is the speaker model's (Speakers): the work screen shows how far
@@ -153,10 +164,15 @@ object Downloads {
      * a download that is waiting to try again tries now. With speakers, the speaker models follow
      * it (THEN).
      */
-    fun start(context: Context, o: Offer, speakers: Boolean = false) {
+    fun start(context: Context, o: Offer, speakers: Boolean = false, only: Boolean = false) {
         if (running) return Engine.retryDownload()
         val get = o.get ?: return
-        prefs(context).edit().putBoolean(THEN, speakers).apply()
+        prefs(context)
+            .edit()
+            .putBoolean(THEN, speakers)
+            .apply { if (only) putString(ONLY, o.name) else remove(ONLY) }
+            .apply()
+        this.only = o.name.takeIf { only }
         begin(context, o.name, JSONArray(get.files).toString(), get.kept, get.bytes)
     }
 
@@ -239,6 +255,10 @@ object Downloads {
      */
     fun cancel(context: Context) {
         val name = state?.name ?: return
+        if (only == name) {
+            only = null
+            prefs(context).edit().remove(ONLY).apply()
+        }
         if (Engine.cancelDownload(Models.dir(context).path, name, files)) return
         cancelJob(context)
         state = null
@@ -276,7 +296,9 @@ object Downloads {
         }
         // the NPU's edition or an update for a model here, or a retired model's
         // successor (Models.retire), which leaves the one in use as it is
-        val faster = o?.have == true || name == Models.successor
+        val alone = prefs(app).getString(ONLY, null) == name
+        if (alone) only = name
+        val faster = o?.have == true || name == Models.successor || alone
         val need = if (spk != null) spk.bytes - spk.kept else get!!.bytes - get.kept
         worker = thread(name = "download") { download(app, name, files, need, faster, spk != null) }
         return true
@@ -304,6 +326,11 @@ object Downloads {
         speakers: Boolean,
     ) {
         val here = fetch(app, name, files, need, faster, speakers)
+        // Transcribe again's download ended, here or not: its sheet goes on from there
+        if (prefs(app).getString(ONLY, null) == name) {
+            prefs(app).edit().remove(ONLY).apply()
+            main.post { if (only == name) only = null }
+        }
         // the setup's: the speaker models next, where the model came whole; one that
         // stopped keeps what it has, and the switch asks for the rest as before
         val next = here && !speakers && prefs(app).getBoolean(THEN, false)

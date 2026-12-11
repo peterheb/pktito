@@ -53,6 +53,10 @@ struct ModelView: Decodable, Identifiable {
     let languages: [String]
     /// where its error rate in each language is, for a model of several; "" for none
     let accuracy: String
+    /// the error rate it was measured at in each language it has a row for,
+    /// a fraction (models.json's measured; 0.0192 is 1.92%), which
+    /// Transcribe again ranks the models for a language by and draws as dots
+    let measured: [Measured]
     let editions: [EditionInfo]
     /// the edition chosen for this device: "coreml", or "cpu" where the
     /// Neural Engine refused it here
@@ -91,6 +95,19 @@ struct ModelView: Decodable, Identifiable {
             out.append(p)
         }
         return out
+    }
+}
+
+/// A model's error rate in a language, as the catalog's JSON has it: a pair,
+/// ["en", 0.0192].
+struct Measured: Decodable {
+    let language: String
+    let rate: Double
+
+    init(from d: Decoder) throws {
+        var c = try d.unkeyedContainer()
+        language = try c.decode(String.self)
+        rate = try c.decode(Double.self)
     }
 }
 

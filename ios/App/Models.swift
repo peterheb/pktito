@@ -118,6 +118,15 @@ final class Models {
 
     func offer(_ name: String) -> Offer? { offers.first { $0.name == name } }
 
+    /// A model's name as the screen gives it, the catalog's for one of its
+    /// own or retired, else its file's (app.js, nameOfModel).
+    func labelOf(_ name: String) -> String {
+        if let o = offer(name) ?? retired.first(where: { $0.name == name }) { return label(o.key) }
+        let file = (name as NSString).lastPathComponent
+        return (file as NSString).deletingPathExtension.isEmpty
+            ? file : (file as NSString).deletingPathExtension
+    }
+
     /// Once a launch, off the main thread: the core's records given to files
     /// from before 0.9.6 and swaps cut short finished (Core.adopt), 0.9.6's
     /// refusals forgotten (Editions.forgetOld); then the screen's state anew.

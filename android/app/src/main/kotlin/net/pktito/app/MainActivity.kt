@@ -64,6 +64,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.pktito.app.ui.About
+import net.pktito.app.ui.AgainActions
+import net.pktito.app.ui.AgainSheet
 import net.pktito.app.ui.Confirm
 import net.pktito.app.ui.Finder
 import net.pktito.app.ui.Follow
@@ -86,6 +88,7 @@ import net.pktito.app.ui.TellApart
 import net.pktito.app.ui.Timebase
 import net.pktito.app.ui.Toast
 import net.pktito.app.ui.UndoToast
+import net.pktito.app.ui.VersionsSheet
 import net.pktito.app.ui.Work
 import net.pktito.app.ui.WorkActions
 import net.pktito.app.ui.byFinger
@@ -158,6 +161,13 @@ class MainActivity : ComponentActivity() {
     private var about by mutableStateOf(false)
     /** Manage models is up, over the screen it was opened from (the model menu's). */
     private var managing by mutableStateOf(false)
+    /**
+     * Transcribe again's sheet, up (againOpen), from a mark (againMark: its passage first) or from
+     * the transcript's menu (null); and Earlier versions' (Again.kt).
+     */
+    private var againOpen by mutableStateOf(false)
+    private var againMark by mutableStateOf<Mark?>(null)
+    private var versionsOpen by mutableStateOf(false)
     /**
      * About's version line: the app's, the engine's code for this processor by its name, and the
      * NPU's Hexagon where QNN found one ("69,79,8,1,0" is a V79: Editions.chip), so that a report
@@ -622,6 +632,7 @@ class MainActivity : ComponentActivity() {
                     find = finder,
                     hits = hits,
                     view = view,
+                    marks = t.marks,
                     sound =
                         Sound(
                             speed = Player.speed,
@@ -686,6 +697,25 @@ class MainActivity : ComponentActivity() {
                                     .putBoolean("video_rate", it.videoRate)
                                     .apply()
                             },
+                            // a finished transcript on the recent list, which keeps the one
+                            // before; not while speakers are found, nor a file of the
+                            // person's own, which has no catalog entry to say what it writes
+                            again =
+                                if (
+                                    t.step == "done" &&
+                                        !Speakers.finding &&
+                                        t.model.isNotEmpty() &&
+                                        Recents.items.any { it.id == t.id }
+                                )
+                                    ({ m: Mark? ->
+                                        againMark = m
+                                        againOpen = true
+                                    })
+                                else null,
+                            versions =
+                                if (t.step == "done" && t.earlier.isNotEmpty())
+                                    ({ versionsOpen = true })
+                                else null,
                         ),
                     spk =
                         SpeakersView(
@@ -889,6 +919,40 @@ class MainActivity : ComponentActivity() {
                         safe = true,
                     )
             }
+            if (againOpen && t.step == "done")
+                AgainSheet(
+                    againMark,
+                    Models.offers,
+                    t.model,
+                    t.language,
+                    Downloads.state,
+                    t.hearing,
+                    compact = maxWidth < 600.dp,
+                    AgainActions(
+                        go = ::again,
+                        download = { o ->
+                            Downloads.start(this@MainActivity, o, only = true)
+                            askToNotify()
+                        },
+                        cancelDownload = { Downloads.cancel(this@MainActivity) },
+                        retryDownload = { Downloads.retry(this@MainActivity) },
+                        close = { againOpen = false },
+                    ),
+                )
+            if (versionsOpen && t.step == "done" && t.earlier.isNotEmpty())
+                VersionsSheet(
+                    t.model,
+                    t.passages,
+                    t.earlier,
+                    Models.offers,
+                    compact = maxWidth < 600.dp,
+                    onPick = { n ->
+                        versionsOpen = false
+                        Player.pause(this@MainActivity)
+                        t.useVersion(this@MainActivity, n) { e -> if (e != null) toast = failed(e) }
+                    },
+                    onClose = { versionsOpen = false },
+                )
             // Saved speakers, from the Speakers menu, the names' line and the line under them
             if (Voices.showing)
                 SavedSpeakers(compact = maxWidth < 600.dp) { Voices.showing = false }
@@ -1037,6 +1101,32 @@ class MainActivity : ComponentActivity() {
         )
         askToNotify()
     }
+
+    /**
+     * Transcribe again with o (Again.kt), told language unless "": the mark's passage alone, heard
+     * on a thread while the sheet waits (Transcriber.hearAgain), or the whole recording, a run of
+     * its own with o for that run alone (Transcriber.Again), the transcript shown kept in the new
+     * one. The model in use stays what it was.
+     */
+    private fun again(o: Offer, language: String, whole: Boolean) {
+        val t = Transcriber
+        val m = againMark
+        if (!whole && m != null) {
+            Player.pause(this)
+            t.hearAgain(this, m, o.name, language) { e ->
+                if (e == null) againOpen = false else toast = failed(e)
+            }
+            return
+        }
+        val uri = t.uri ?: return
+        againOpen = false
+        t.again = Transcriber.Again(o.name, t.id, language)
+        start(uri)
+    }
+
+    /** What went wrong, in the app's words where the engine gave a key (Engine.problem). */
+    private fun failed(e: Throwable): String =
+        Engine.problem(e)?.let { words(resources, it) } ?: (e.message ?: e.toString())
 
     /** A catalog model's download, its progress in a notification as a transcription's is. */
     private fun download(o: Offer) {

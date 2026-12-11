@@ -4,12 +4,14 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.io.IOException
+import kotlin.concurrent.thread
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -157,6 +159,33 @@ object Transcriber {
      */
     var resume by mutableStateOf<Uri?>(null)
 
+    /** The model that made it, its catalog name or its file's (Engine.transcribe's model). */
+    var model by mutableStateOf("")
+    /**
+     * The language of its words (transcribe.rs, language_of), "" where it is not known: the one
+     * Transcribe again starts on.
+     */
+    var language by mutableStateOf("")
+    /** The passages where the model likely failed (Mark), each a row at its time. */
+    var marks by mutableStateOf<List<Mark>>(emptyList())
+    /** The transcripts Transcribe again replaced, which Earlier versions switches back to. */
+    var earlier by mutableStateOf<List<Earlier>>(emptyList())
+    /** The passages of the one shown heard again, for Earlier versions' line under it. */
+    var passages by mutableStateOf<List<Passage>>(emptyList())
+    /** A passage being heard again (hearAgain): the sheet waits, and nothing else starts. */
+    var hearing by mutableStateOf(false)
+
+    /**
+     * Transcribe again with the whole recording (MainActivity.again), for the run the service
+     * starts next: the catalog model that runs it, in place of the one in use for that run alone,
+     * and the transcript it replaces, which is kept in the new one as an earlier version
+     * (Engine.keep, again), and the language it is told, "" for each chunk's own. Read once, by the
+     * service, as it starts.
+     */
+    class Again(val model: String, val from: String, val language: String)
+
+    @Volatile var again: Again? = null
+
     val running: Boolean
         get() = step == "loading" || step == "reading" || step == "transcribing"
 
@@ -200,6 +229,11 @@ object Transcriber {
         reopened = false
         why = null
         locate = false
+        model = ""
+        language = ""
+        marks = emptyList()
+        earlier = emptyList()
+        passages = emptyList()
         Voices.reset()
     }
 
@@ -241,6 +275,11 @@ object Transcriber {
         stretches = Stretch.parse(o.optJSONArray("stretches"))
         hidden = o.optBoolean("hidden", false)
         transcribed = o.optDouble("transcribed", 0.0)
+        model = o.getString("model")
+        language = o.optString("language")
+        marks = Mark.parse(o.optJSONArray("marks"))
+        earlier = Earlier.parse(o.optJSONArray("earlier"))
+        passages = Passage.parse(o.optJSONArray("passages"))
         // what Engine.format takes, as Engine.transcribe gave it
         transcript =
             JSONObject()
@@ -289,8 +328,20 @@ object Transcriber {
 
     /** Whether the model in use is the one loaded, in the edition it is in now. */
     @Synchronized
-    fun loaded(context: Context): Boolean =
-        handle != 0L && loadedAs == Models.usable(context)?.let(::key)
+    fun loaded(context: Context, name: String? = null): Boolean =
+        handle != 0L && loadedAs == pick(context, name)?.let(::key)
+
+    /**
+     * What a run transcribes with: the model in use (Models.usable), or for Transcribe again the
+     * catalog model of that name, where something of it runs here, for that run alone: the model in
+     * use stays what it was, and the next run loads it again (model).
+     */
+    private fun pick(context: Context, name: String?): Models.Use? {
+        if (name == null) return Models.usable(context)
+        val o = Models.catalog(context).find { it.name == name } ?: return null
+        val r = o.runs ?: return null
+        return Models.Use(r.model, r.graph, o)
+    }
 
     private fun key(u: Models.Use) = u.file.path + (u.graph?.let { " " + it.path } ?: "")
 
@@ -339,7 +390,7 @@ object Transcriber {
     /** rest's model let go, where no transcription has it (letGo). */
     @Synchronized
     private fun idleOut() {
-        if (running || handle == 0L) return
+        if (running || hearing || handle == 0L) return
         Log.i(TAG, "the model let go, unused for ${IDLE_MS / 1000} s")
         free()
     }
@@ -354,11 +405,11 @@ object Transcriber {
      * (refuse), and a model whose whole file is here goes on with that file's encoder.
      */
     @Synchronized
-    fun model(context: Context): Long {
+    fun model(context: Context, chosen: String? = null): Long {
         // the chip, for the edition, where the launch's question of it has not come back
         Editions.chipNow(context)
         val dir = Models.dir(context).path
-        var use = Models.usable(context) ?: throw IOException(context.getString(R.string.no_model))
+        var use = pick(context, chosen) ?: throw IOException(context.getString(R.string.no_model))
         val name = use.offer?.name
         if (name != null && Engine.pending(dir, name)) {
             if (handle != 0L) free()
@@ -371,7 +422,7 @@ object Transcriber {
             }
             val app = context.applicationContext
             main.post { Models.refresh(app) }
-            use = Models.usable(context) ?: throw IOException(context.getString(R.string.no_model))
+            use = pick(context, chosen) ?: throw IOException(context.getString(R.string.no_model))
         }
         if (handle != 0L && loadedAs != key(use)) free()
         if (handle == 0L) {
@@ -408,6 +459,82 @@ object Transcriber {
                 }
         }
         return handle
+    }
+
+    /**
+     * Transcribe again for a passage (the desktop's main.rs, transcribe_passage): the words of m
+     * heard again by the catalog model named, told language where it is not "" (a model that takes
+     * one), on a thread of its own, the model loaded for it as for a run (model); the transcript
+     * kept with the one before as an earlier version (Engine.hearAgain), and shown in its place. A
+     * mark is a minute or two, a few seconds' work, so the sheet waits for it (hearing). done hears
+     * how it went, on the main thread: null, or what went wrong.
+     */
+    fun hearAgain(
+        context: Context,
+        m: Mark,
+        name: String,
+        language: String,
+        done: (Throwable?) -> Unit,
+    ) {
+        val app = context.applicationContext
+        val (id, uri, file) = Triple(id, uri, this.name)
+        hearing = true
+        main.removeCallbacks(idle)
+        thread(name = "passage") {
+            val r = runCatching {
+                val handle = model(app, name)
+                // its recording as it was kept (audiocache.rs), else read again: its copy where it
+                // was shared, or the document; none to read leaves the kept samples alone to go by
+                val copy = Recents.copyOf(app, id)
+                val pfd =
+                    if (copy.isFile)
+                        ParcelFileDescriptor.open(copy, ParcelFileDescriptor.MODE_READ_ONLY)
+                    else uri?.let { u -> runCatching { readable(app, u) }.getOrNull() }
+                val kept = uri?.let { Recents.kept(app, id, it) }
+                pfd.use {
+                    Engine.hearAgain(
+                        handle,
+                        it?.fd ?: -1,
+                        file,
+                        kept,
+                        Recents.data(app),
+                        id,
+                        m.start,
+                        m.end,
+                        language,
+                    )
+                }
+            }
+            main.post {
+                hearing = false
+                r.onSuccess {
+                    reopen(id, it)
+                    Recents.refresh(app)
+                }
+                if (r.isFailure) Log.w(TAG, "hearing $id again", r.exceptionOrNull())
+                done(r.exceptionOrNull())
+                rest()
+            }
+        }
+    }
+
+    /**
+     * An earlier version shown in place of the one shown, that one kept where it was
+     * (Engine.useVersion), off the main thread; done as hearAgain's.
+     */
+    fun useVersion(context: Context, n: Int, done: (Throwable?) -> Unit) {
+        val app = context.applicationContext
+        val id = id
+        thread(name = "version") {
+            val r = runCatching { Engine.useVersion(Recents.data(app), id, n) }
+            main.post {
+                r.onSuccess {
+                    reopen(id, it)
+                    Recents.refresh(app)
+                }
+                done(r.exceptionOrNull())
+            }
+        }
     }
 
     /**

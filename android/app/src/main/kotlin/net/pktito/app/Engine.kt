@@ -107,7 +107,8 @@ object Engine {
      * (problem). With diar (loadDiarizer's, or 0 for none), each segment one speaker's and saying
      * whose, the diarizer heard in the same pass, and the speakers' stretches with them. With
      * voices, the recent list's folder (Recents.data), a complete transcript's speakers are cut for
-     * hear; "" keeps none.
+     * hear; "" keeps none. language, unless "", is told to a model that takes one (Transcribe
+     * again); "" has each chunk heard in its own.
      */
     @JvmStatic
     external fun transcribe(
@@ -117,6 +118,7 @@ object Engine {
         name: String,
         kept: Kept?,
         voices: String,
+        language: String,
         progress: Progress,
     ): String
 

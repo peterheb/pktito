@@ -66,11 +66,31 @@ struct Stretch: Codable, Hashable {
     let speaker: Int
 }
 
+/// A passage where the model likely failed (transcribe.rs, Mark): in
+/// seconds of the recording, the speech in it the model wrote no word for,
+/// and what showed it ("gap", "sparse", "loop"), for the transcript's "No
+/// words for 1:12 of speech" and its Try another model.
+struct Unheard: Codable, Hashable {
+    let start: Double
+    let end: Double
+    let unheard: Double
+    let kinds: [String]
+
+    /// Its line's words, as the desktop's (app.js, passageHtml): a gap by the
+    /// speech unheard, the others by the passage's length.
+    var words: String {
+        if kinds.contains("gap") { return L("mark_gap", clock(unheard)) }
+        return L(kinds.contains("sparse") ? "mark_sparse" : "mark_loop", clock(end - start))
+    }
+}
+
 /// What a transcription gives: the core's Transcript, which format() takes
 /// back as it is. With speakers, the names given in place of Speaker n,
 /// speaker n's at n - 1 ("" keeps Speaker n), each speaker's stretches for
 /// the bar, and the diarizer that found them, each left out of the JSON
 /// without them, as ios.rs's are, and hidden where its own switch hid them.
+/// And the passages where the model likely failed, and the language of its
+/// words, which Transcribe again starts on (ios.rs, Transcript).
 struct Transcript: Codable {
     let duration: Double
     /// false where stop() ended it before the end
@@ -82,11 +102,14 @@ struct Transcript: Codable {
     var diarizer = ""
     /// its speakers hidden by the Speakers switch on it (recent.rs, hidden)
     var hidden = false
+    var marks: [Unheard] = []
+    var language = ""
 }
 
 extension Transcript {
     private enum Keys: String, CodingKey {
-        case duration, complete, model, segments, names, stretches, diarizer, hidden
+        case duration, complete, model, segments, names, stretches, diarizer, hidden, marks,
+            language
     }
 
     init(from d: Decoder) throws {
@@ -99,6 +122,8 @@ extension Transcript {
         stretches = try c.decodeIfPresent([Stretch].self, forKey: .stretches) ?? []
         diarizer = try c.decodeIfPresent(String.self, forKey: .diarizer) ?? ""
         hidden = try c.decodeIfPresent(Bool.self, forKey: .hidden) ?? false
+        marks = try c.decodeIfPresent([Unheard].self, forKey: .marks) ?? []
+        language = try c.decodeIfPresent(String.self, forKey: .language) ?? ""
     }
 
     func encode(to e: Encoder) throws {
@@ -111,6 +136,8 @@ extension Transcript {
         if !stretches.isEmpty { try c.encode(stretches, forKey: .stretches) }
         if !diarizer.isEmpty { try c.encode(diarizer, forKey: .diarizer) }
         if hidden { try c.encode(hidden, forKey: .hidden) }
+        if !marks.isEmpty { try c.encode(marks, forKey: .marks) }
+        if !language.isEmpty { try c.encode(language, forKey: .language) }
     }
 }
 
@@ -316,6 +343,12 @@ enum Core {
             ).path)
     }
 
+    /// Transcript id's earlier version n shown in its place, what it showed
+    /// kept where n was (recent.rs, use_version). Off the main thread.
+    static func useVersion(_ id: String, _ n: Int) throws -> RecentTranscript {
+        try take(pkapp_use_version(Recents.data.path, id, UInt32(n)), as: RecentTranscript.self)
+    }
+
     /// What a model file the core refused for why means, as the strings'
     /// key ("model_file.not_model").
     static func trouble(_ why: String) -> String {
@@ -387,16 +420,17 @@ final class Engine: @unchecked Sendable {
     /// The recording at file read and transcribed, as pktito transcribes
     /// one on every platform; with diar, who said what too, heard in the
     /// same pass, and their clips kept for Core.hear once the transcript is
-    /// on the recent list.
-    func transcribe(_ file: URL, name: String, diar: Diarizer?, progress: Progress) throws
-        -> Transcript
-    {
+    /// on the recent list. language, unless "", is told to a model that takes
+    /// one (Transcribe again); "" has each chunk heard in its own.
+    func transcribe(
+        _ file: URL, name: String, diar: Diarizer?, language: String = "", progress: Progress
+    ) throws -> Transcript {
         let ctx = Unmanaged.passRetained(progress)
         defer { ctx.release() }
         let answer = file.withUnsafeFileSystemRepresentation { path in
             pkapp_transcribe(
                 handle, diar?.handle ?? 0, path, name, diar == nil ? "" : Recents.data.path,
-                ctx.toOpaque(),
+                language, ctx.toOpaque(),
                 { ctx, seconds, fps, peaks, n in
                     let p = Unmanaged<Progress>.fromOpaque(ctx!).takeUnretainedValue()
                     p.heard(
@@ -413,6 +447,22 @@ final class Engine: @unchecked Sendable {
                 })
         }
         return try take(answer, as: Transcript.self)
+    }
+
+    /// Transcribe again for a passage (recent.rs, hear_again): transcript id
+    /// of the recent list, its words from start to end heard again with
+    /// this model, told language unless "" (a model of several left to hear
+    /// it hears the passage's own), from the recording at file; kept with
+    /// the transcript before as an earlier version, and given as the list
+    /// opens it. A recording that can't be read throws its key, as
+    /// transcribe does.
+    func hearAgain(_ file: URL, id: String, start: Double, end: Double, language: String) throws
+        -> RecentTranscript
+    {
+        let answer = file.withUnsafeFileSystemRepresentation { path in
+            pkapp_hear_again(handle, path, Recents.data.path, id, start, end, language)
+        }
+        return try take(answer, as: RecentTranscript.self)
     }
 
     /// The transcription running ends before its next chunk.

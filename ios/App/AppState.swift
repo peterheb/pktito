@@ -62,6 +62,10 @@ final class AppState {
     var findAfter = false
     var about = false
     var managing = false
+    /// Transcribe again's sheet, up for the transcript shown (Again)
+    var again: Again.Open?
+    /// the transcript's earlier versions, its sheet up
+    var versions = false
     /// a file to pick: a recording, a model file, or the recording of the
     /// transcript open found again (Locate…)
     var pick: Pick?
@@ -85,12 +89,14 @@ final class AppState {
         #if DEBUG
             if pretendSetup { return true }
         #endif
-        // the speaker model's download is the work screen's (Downloads.speakers)
-        // and a retired model's successor's, which comes while the retired
-        // one transcribes (Models.retire)
+        // the speaker model's download is the work screen's (Downloads.speakers),
+        // a retired model's successor's, which comes while the retired one
+        // transcribes (Models.retire), and Transcribe again's, its sheet's
+        // (Downloads.only)
         return !Models.shared.ready
             || (Downloads.shared.state != nil && !Downloads.shared.speakers
-                && Downloads.shared.state?.name != Models.shared.successor)
+                && Downloads.shared.state?.name != Models.shared.successor
+                && Downloads.shared.only == nil)
             || Models.shared.copying != nil || Transcriber.shared.preparing
     }
 
@@ -121,6 +127,32 @@ final class AppState {
         }
         leave(keeping: url)
         t.start(url)
+    }
+
+    /// Transcribe again's whole recording (Again): the transcript shown's
+    /// recording transcribed with the catalog model name, for that run
+    /// alone, the transcript kept as an earlier version of the new one. Its
+    /// recording as the list finds it, where it was opened from there; told
+    /// language unless "".
+    func transcribeAgain(with name: String, language: String = "") {
+        let t = Transcriber.shared
+        guard !t.running else { return }
+        var url = t.url
+        if t.reopened, let item = Recents.shared.items.first(where: { $0.id == t.id }) {
+            let src = Recents.shared.source(item)
+            url = src.url
+            if let why = src.why {
+                say(why, err: true)
+                return
+            }
+        }
+        guard let url else { return }
+        undo = nil
+        last = nil
+        renaming = nil
+        Player.shared.release()
+        finder.clear()
+        t.start(url, again: name, told: language)
     }
 
     /// A recording sent to pktito from another app: Open in, or the share
