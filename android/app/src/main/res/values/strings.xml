@@ -163,7 +163,11 @@
     <string name="catalog_english">English</string>
     <string name="catalog_english_about">English only</string>
     <string name="catalog_multilingual">Multilingual</string>
-    <string name="catalog_multilingual_about">25 European languages</string>
+    <string name="catalog_multilingual_about">24 European languages</string>
+    <string name="catalog_cohere_nano">Cohere nano</string>
+    <string name="catalog_cohere_nano_about">14 languages, Chinese, Japanese, Korean and Arabic among them</string>
+    <string name="catalog_cohere">Cohere 2B</string>
+    <string name="catalog_cohere_about">14 languages, larger and more accurate than nano</string>
     <string name="models_named">%1$s model</string>
     <string name="models_downloaded">Downloaded</string>
     <string name="models_open_file">Open a model file…</string>

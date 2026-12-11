@@ -531,6 +531,8 @@ object Models {
             when (key) {
                 "english" -> R.string.catalog_english
                 "multilingual" -> R.string.catalog_multilingual
+                "cohere-nano" -> R.string.catalog_cohere_nano
+                "cohere" -> R.string.catalog_cohere
                 else -> return key
             }
         )
@@ -540,6 +542,8 @@ object Models {
             when (key) {
                 "english" -> R.string.catalog_english_about
                 "multilingual" -> R.string.catalog_multilingual_about
+                "cohere-nano" -> R.string.catalog_cohere_nano_about
+                "cohere" -> R.string.catalog_cohere_about
                 else -> return ""
             }
         )

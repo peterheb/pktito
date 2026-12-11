@@ -227,6 +227,50 @@
         }
       }
     },
+    "catalog_cohere": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cohere 2B"
+          }
+        }
+      }
+    },
+    "catalog_cohere_about": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "14 languages, larger and more accurate than nano"
+          }
+        }
+      }
+    },
+    "catalog_cohere_nano": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cohere nano"
+          }
+        }
+      }
+    },
+    "catalog_cohere_nano_about": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "14 languages, Chinese, Japanese, Korean and Arabic among them"
+          }
+        }
+      }
+    },
     "catalog_english": {
       "extractionState": "manual",
       "comment": "The models: the catalog's words (catalog.*), the model menu (models.*), the setup screen (setup.*), a download (download.*), a model file of one's own (model_file.*)",
@@ -267,7 +311,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "25 European languages"
+            "value": "24 European languages"
           }
         }
       }

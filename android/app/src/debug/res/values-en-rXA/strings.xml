@@ -126,7 +126,11 @@
     <string name="catalog_english">[Ęńgłįșh ····]</string>
     <string name="catalog_english_about">[Ęńgłįșh őńłý ·····]</string>
     <string name="catalog_multilingual">[Műłțįłįńgűął ·····]</string>
-    <string name="catalog_multilingual_about">[25 Ęűřőpęąń łąńgűągęș ······]</string>
+    <string name="catalog_multilingual_about">[24 Ęűřőpęąń łąńgűągęș ······]</string>
+    <string name="catalog_cohere_nano">[Čőhęřę ńąńő ····]</string>
+    <string name="catalog_cohere_nano_about">[14 łąńgűągęș, Čhįńęșę, Jąpąńęșę, Kőřęąń ąńď Ąřąbįč ąmőńg țhęm ····· ····· ····]</string>
+    <string name="catalog_cohere">[Čőhęřę 2B ······]</string>
+    <string name="catalog_cohere_about">[14 łąńgűągęș, łąřgęř ąńď mőřę ąččűřąțę țhąń ńąńő ····· ····· ·····]</string>
     <string name="models_named">[%1$s mőďęł ···]</string>
     <string name="models_downloaded">[Ďőwńłőąďęď ····· ·]</string>
     <string name="models_open_file">[Őpęń ą mőďęł fįłę… ····· ··]</string>
