@@ -3,7 +3,7 @@
 //! transcript under recent/, and recent/index.json listing them.
 
 use crate::strings::Problem;
-use crate::transcribe::{Segment, Stretch};
+use crate::transcribe::{Mark, Segment, Stretch};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -87,6 +87,11 @@ pub struct Transcript {
     /// shown or saved until it shows them again. This transcript's alone.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// The passages where the model likely failed (transcribe::Mark): the
+    /// window's "No words for 1:12 of speech". Left out where there are
+    /// none, and in a transcript of before they came.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<Mark>,
 }
 
 fn dir(data: &Path) -> PathBuf {
@@ -300,6 +305,7 @@ mod tests {
             stretches: Vec::new(),
             diarizer: String::new(),
             hidden: false,
+            marks: Vec::new(),
         };
         add(&data, &t).unwrap();
         relink(&data, "17", Path::new("content://b/2"), 1234, 99).unwrap();
@@ -357,6 +363,7 @@ mod tests {
             stretches: Vec::new(),
             diarizer: String::new(),
             hidden: false,
+            marks: Vec::new(),
         };
         add(&data, &t).unwrap();
         let mut one = cut[0].clone();

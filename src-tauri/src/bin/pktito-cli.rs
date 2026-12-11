@@ -270,7 +270,7 @@ fn transcribe_all(o: &Opts) -> Result<i32, String> {
             let mut speakers = diarizer
                 .as_mut()
                 .map(|(d, diar)| transcribe::Speakers::new(d, diar));
-            let (segs, windows, _) = transcribe::run_windows(
+            let (segs, windows, _, _) = transcribe::run_windows(
                 &model,
                 &mut asr,
                 &x,

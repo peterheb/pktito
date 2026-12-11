@@ -1422,6 +1422,7 @@ mod tests {
             stretches: Vec::new(),
             diarizer: "d".into(),
             hidden: false,
+            marks: Vec::new(),
         };
         recent::add(data, &t).unwrap();
     }

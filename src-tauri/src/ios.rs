@@ -500,7 +500,9 @@ pub extern "C" fn pkapp_transcribe(
                     }
                     stop
                 },
-            );
+            )
+            // the marks are the desktop's alone so far
+            .map(|(segs, _, whole)| (segs, whole));
             // the transcription failed: the reader goes no further
             if run.is_err() {
                 x.cancel();
@@ -925,6 +927,7 @@ pub unsafe extern "C" fn pkapp_keep(
                 stretches,
                 diarizer: t.diarizer,
                 hidden: t.hidden,
+                marks: Vec::new(),
             },
         )?;
         let mut out = listed(&data);

@@ -1390,6 +1390,7 @@ async function openRecent(id) {
       segments: t.segments,
       names: t.names || [],
       stretches: t.stretches || [],
+      marks: t.marks || [],
       hidden: !!t.hidden,
       diarizer: t.diarizer || "",
       took: t.took,
@@ -1754,6 +1755,7 @@ listen("job", (e) => {
   // done: the transcript as it ended, made again from the speakers as they
   // ended, a voice held late in the recording "other" (main.rs, JobEvent)
   if (j.step === "done" && j.whole) f.segments = j.whole;
+  if (j.step === "done") f.marks = j.marks || [];
   if (j.step === "error") f.problem = j.problem;
   if (j.step === "done") {
     Object.assign(f, {
@@ -2527,6 +2529,13 @@ $("transcript").addEventListener("click", (e) => {
     f = current();
   const nb = e.target.closest(".pk-speaker, .pk-sdot");
   if (nb) return openWho(nb);
+  // a mark's other model: Manage models until Transcribe again is here
+  const tryIt = e.target.closest(".pk-unheard-try");
+  if (tryIt) return openManage(tryIt);
+  // a mark plays from where its passage starts
+  const mk = e.target.closest(".pk-unheard");
+  if (mk && f && modeOf(f) === "review")
+    return seek(Number(mk.dataset.t), true);
   if (!t || !f || modeOf(f) !== "review") return;
   if (touch && tapClears) return getSelection().removeAllRanges();
   seek(f.segments[Number(t.closest(".pk-seg").dataset.i)].start, true);
@@ -3827,13 +3836,46 @@ const rowEl = (i) => $("transcript").getElementsByClassName("pk-seg")[i];
 function rowsHtml(f, rows, base, filling) {
   const on = spkShown(f),
     many = turnsShown(f);
-  let out = "";
+  // a finished transcript's marks, each before the first row that starts
+  // in or after its passage (pk_marks: a gap is between two words, so most
+  // fall between sentences)
+  const marks = filling ? [] : f.marks || [];
+  let m = 0,
+    out = "";
   rows.forEach((s, k) => {
     const i = base + k;
-    const turn = many && turnStarts(f.segments, i) ? i : -1;
+    // a row after a mark opens its turn again, its speaker named
+    let after = false;
+    while (m < marks.length && marks[m].start <= s.start) {
+      out += passageHtml(marks[m++]);
+      after = true;
+    }
+    const turn = many && (after || turnStarts(f.segments, i)) ? i : -1;
     out += segHtml(s, i, filling, turn, on && s.speaker != null, many);
   });
+  if (base + rows.length === f.segments.length)
+    while (m < marks.length) out += passageHtml(marks[m++]);
   return out;
+}
+
+/* A passage where the model likely failed (main.rs, transcribe::Mark),
+   between the rows: how much speech it wrote nothing for, or how long it
+   wrote too few words or the same ones over and over, and another model to
+   try there (the design's "Transcript with a marker", 2026-12-10). Not a
+   row: rowEl and the search count .pk-seg alone. */
+function passageHtml(k) {
+  const time = clock(k.kinds.includes("gap") ? k.unheard : k.end - k.start),
+    what = k.kinds.includes("gap")
+      ? "mark.gap"
+      : k.kinds.includes("sparse")
+        ? "mark.sparse"
+        : "mark.loop";
+  return (
+    `<div class="pk-unheard" data-t="${k.start}"><div class="pk-seg-times"><button class="pk-seg-t" type="button" tabindex="-1" ` +
+    `aria-label="${esc(t("seg.play_from", { time: tc(k.start) }))}">${tc(k.start)}</button></div>` +
+    `<p><span class="pk-unheard-rule"></span><span>${esc(t(what, { time }))}</span>` +
+    `<button class="pk-unheard-try" type="button">${esc(t("mark.try"))}</button><span class="pk-unheard-rule"></span></p></div>`
+  );
 }
 
 /* what the switch is doing, if anything: "downloading" or "finding" */

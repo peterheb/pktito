@@ -1256,6 +1256,9 @@ struct JobEvent {
     audio: Option<String>,
     /// A video's frame rate, 0 for audio: for times in frames.
     fps: f64,
+    /// Once it is done: the passages where the model likely failed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    marks: Vec<transcribe::Mark>,
     /// Once it is done: the transcript as it ended, which the window shows
     /// in place of the sentences that came as it went. A run with speakers
     /// is made again at the end from the held run's rows as they ended
@@ -1567,7 +1570,7 @@ fn job(app: &AppHandle, id: u32, path: &Path) {
         transcribed,
         ..Default::default()
     });
-    if on_npu && matches!(r, Ok((_, true))) {
+    if on_npu && matches!(r, Ok((_, _, true))) {
         model::ran_on_npu(&data, &model_path);
     }
     let _ = state
@@ -1577,7 +1580,7 @@ fn job(app: &AppHandle, id: u32, path: &Path) {
         .quiet
         .compare_exchange(id, 0, Ordering::Relaxed, Ordering::Relaxed);
     match r {
-        Ok((segments, true)) => {
+        Ok((segments, marks, true)) => {
             let took = t0.elapsed().as_secs_f64();
             let (size, modified) = recent::stamp(path);
             let item = recent::Item {
@@ -1615,6 +1618,7 @@ fn job(app: &AppHandle, id: u32, path: &Path) {
                     stretches: stretches.clone(),
                     diarizer: heard_by.clone(),
                     hidden: false,
+                    marks: marks.clone(),
                 },
             );
             if kept.is_ok() && whole {
@@ -1645,10 +1649,11 @@ fn job(app: &AppHandle, id: u32, path: &Path) {
                 stretches,
                 names,
                 diarizer: heard_by,
+                marks,
                 ..Default::default()
             });
         }
-        Ok((_, false)) => send(JobEvent {
+        Ok((_, _, false)) => send(JobEvent {
             step: "stopped",
             duration,
             ..Default::default()

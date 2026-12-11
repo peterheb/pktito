@@ -474,7 +474,9 @@ pub extern "system" fn Java_net_pktito_app_Engine_transcribe<'a>(
                         }
                     },
                     || STOP.load(Ordering::Relaxed),
-                );
+                )
+                // the marks are the desktop's alone so far
+                .map(|(segs, _, whole)| (segs, whole));
                 // the decoder ends x whatever happens, so this returns
                 let decoded = match decoder {
                     Some(d) => d.join().unwrap_or(Err(decode::DecodeError::Stopped)),
@@ -1101,6 +1103,7 @@ pub extern "system" fn Java_net_pktito_app_Engine_keep<'a>(
                 stretches,
                 diarizer: t.diarizer,
                 hidden: t.hidden,
+                marks: Vec::new(),
             };
             if let Err(why) = recent::add(&data, &t) {
                 return throw(env, &why).map(|_| JObject::null());

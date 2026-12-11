@@ -308,6 +308,10 @@
   "wave.progress": "Transcribed so far",
   "seg.play_from": "Play from {time}",
   "seg.play_here": "Play from here",
+  "mark.gap": "No words for {time} of speech",
+  "mark.sparse": "Few words for {time} of speech",
+  "mark.loop": "The same words over and over for {time}",
+  "mark.try": "Try another model…",
   "stats.transcribed": "Transcribed in {time}, {pace}",
   "stats.took": "Took {time}",
 

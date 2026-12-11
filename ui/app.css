@@ -3280,6 +3280,55 @@ html:not([data-chrome="win"]) .pk-head > #stop {
 .pk-seg.pk-turn {
   margin-top: var(--space-3);
 }
+/* a passage where the model likely failed, between the rows (app.js,
+   passageHtml): its time in the times' column and a dashed rule either side
+   of what it says, as the design's "Transcript with a marker" has it */
+.pk-unheard {
+  display: grid;
+  grid-template-columns: var(--times-w) minmax(0, 1fr);
+  column-gap: var(--gutter);
+  align-items: center;
+  padding: 10px 16px;
+  margin: 4px 0;
+  max-width: var(--row);
+  --times-w: calc(var(--time-chars) * 7.8px);
+}
+.pk-unheard p {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font: 400 14px/20px var(--font-sans);
+  color: var(--ink-muted);
+}
+.pk-unheard-rule {
+  flex: 1;
+  min-width: 16px;
+  border-top: 1px dashed var(--ink-muted);
+}
+.pk-unheard-try {
+  border: 0;
+  background: none;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border-radius: var(--radius-sm);
+  font: 500 14px/20px var(--font-sans);
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.pk-unheard-try:hover {
+  color: var(--ink-muted);
+}
+.pk-unheard-try:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+/* a search's matches stand alone: the marks are no match */
+.pk-transcript.is-only .pk-unheard {
+  display: none;
+}
 /* Only matches (app.js, applyOnly): each run of the rows shown stands
    apart as a turn does, 16 px, its line ending 8 px inside its first and
    last rows, and the first row shown at the top */

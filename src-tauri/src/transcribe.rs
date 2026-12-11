@@ -140,6 +140,55 @@ pub struct Segment {
     pub speaker: Option<u32>,
 }
 
+/// A passage where the model likely failed (pktito::marks, libpktito's
+/// pk_marks): in seconds of the recording, the speech in it the model wrote
+/// no word for, and what showed it ("gap", "sparse", "loop"), for the
+/// transcript's "No words for 1:12 of speech" and its "Try another model".
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Mark {
+    pub start: f64,
+    pub end: f64,
+    pub unheard: f64,
+    pub kinds: Vec<String>,
+}
+
+/// The marks of a whole run's words, times in ms, and Silero's speech, each
+/// segment once, in samples at rate: in the words' language, English for a
+/// model of English alone.
+fn marks_of(model: &Model, words: &[TWord], speech: &[Span]) -> Vec<Mark> {
+    let lang = match crate::model::entry(&model.name()) {
+        Some(e) if e.languages == ["en"] => Some("en".to_string()),
+        _ => pktito::language(words),
+    };
+    pktito::marks(words, speech, model.rate(), lang.as_deref())
+        .into_iter()
+        .map(|m| Mark {
+            start: m.start as f64 / 1000.0,
+            end: m.end as f64 / 1000.0,
+            unheard: m.unheard as f64 / 1000.0,
+            kinds: [
+                (pktito::MARK_GAP, "gap"),
+                (pktito::MARK_SPARSE, "sparse"),
+                (pktito::MARK_LOOP, "loop"),
+            ]
+            .iter()
+            .filter(|(k, _)| m.kinds & k != 0)
+            .map(|(_, n)| n.to_string())
+            .collect(),
+        })
+        .collect()
+}
+
+/// A chunk's speech onto the run's, each segment once: one that meets two
+/// chunks comes with both.
+fn add_speech(all: &mut Vec<Span>, more: &[Span]) {
+    for s in more {
+        if all.last().is_none_or(|l| s.start >= l.end) {
+            all.push(*s);
+        }
+    }
+}
+
 /// A stretch of one speaker's speech, in seconds, its speaker numbered as
 /// the segments are: the window's speaker bar. Stretches overlap where two
 /// speak at once.
@@ -523,7 +572,7 @@ pub fn run(
     progress: impl FnMut(f64, &[Segment]),
     stop: impl Fn() -> bool,
 ) -> Result<(Vec<Segment>, bool), String> {
-    run_windows(model, asr, x, speakers, progress, stop).map(|(segs, _, whole)| (segs, whole))
+    run_windows(model, asr, x, speakers, progress, stop).map(|(segs, _, _, whole)| (segs, whole))
 }
 
 /// A chunk pktito transcribed, for measuring its cuts (pktito-cli's -f
@@ -538,6 +587,10 @@ pub struct Window {
     pub retried: i32,
 }
 
+/// A run's sentences, each chunk's window, the passages where the model
+/// likely failed, and whether it went to the end.
+pub type Ran = (Vec<Segment>, Vec<Window>, Vec<Mark>, bool);
+
 /// run(), and each chunk's window.
 pub fn run_windows(
     model: &Model,
@@ -546,7 +599,7 @@ pub fn run_windows(
     speakers: Option<&mut Speakers>,
     progress: impl FnMut(f64, &[Segment]),
     stop: impl Fn() -> bool,
-) -> Result<(Vec<Segment>, Vec<Window>, bool), String> {
+) -> Result<Ran, String> {
     let call = |each: &mut dyn FnMut(&Done) -> bool| asr.transcribe(x, each);
     run_with(model, &x, call, speakers, progress, stop, || 0)
 }
@@ -565,10 +618,10 @@ pub fn run_growing(
     speakers: Option<&mut Speakers>,
     progress: impl FnMut(f64, &[Segment]),
     stop: impl Fn() -> bool,
-) -> Result<(Vec<Segment>, bool), String> {
+) -> Result<(Vec<Segment>, Vec<Mark>, bool), String> {
     let call = |each: &mut dyn FnMut(&Done) -> bool| asr.transcribe_growing(x, each);
     run_with(model, &x, call, speakers, progress, stop, || x.estimate())
-        .map(|(segs, _, whole)| (segs, whole))
+        .map(|(segs, _, marks, whole)| (segs, marks, whole))
 }
 
 /// A chunk as it came last (Done's own copy), for the transcript made again
@@ -592,12 +645,12 @@ fn run_with<X: Recording>(
     mut progress: impl FnMut(f64, &[Segment]),
     stop: impl Fn() -> bool,
     estimate: impl Fn() -> usize,
-) -> Result<(Vec<Segment>, Vec<Window>, bool), String> {
+) -> Result<Ran, String> {
     let rate = model.rate() as f64;
     let mut all = Vec::new();
     let mut windows = Vec::new();
     if stop() {
-        return Ok((all, windows, false));
+        return Ok((all, windows, Vec::new(), false));
     }
     let mut heard = speakers.map(|s| Heard::new(s, x.source())).transpose()?;
     // speakers turned off partway (Speakers::off_when)
@@ -664,6 +717,18 @@ fn run_with<X: Recording>(
     if let Some(why) = failed {
         return Err(why);
     }
+    // the passages where the model likely failed, of a run heard to its
+    // end: from every chunk as it came last
+    let marks = if whole {
+        let (mut tw, mut sp) = (Vec::new(), Vec::new());
+        for k in kept.iter().flatten() {
+            tw.extend(k.heard.twords(k.start, model.rate()));
+            add_speech(&mut sp, &k.speech);
+        }
+        marks_of(model, &tw, &sp)
+    } else {
+        Vec::new()
+    };
     // a growing recording heard to its end, or one with speakers: the
     // transcript as the decoded array's run makes it, from each chunk's
     // last coming, and its speakers from the held run's rows as they ended
@@ -715,7 +780,7 @@ fn run_with<X: Recording>(
         if let Some(h) = heard {
             h.stretches()?;
         }
-        return Ok((all, windows, whole));
+        return Ok((all, windows, marks, whole));
     }
     // a sentence still open where pktito ended with no last chunk to close it
     let mut rest: Vec<Segment> = open.close().into_iter().collect();
@@ -734,7 +799,7 @@ fn run_with<X: Recording>(
     if let (Some(h), true) = (heard, whole) {
         h.stretches()?;
     }
-    Ok((all, windows, whole))
+    Ok((all, windows, marks, whole))
 }
 
 /// A recording as run_with and find read it beside the transcription, for
@@ -1217,7 +1282,7 @@ mod files {
             let g = crate::pktito::Growing::new();
             g.set_estimate(x.len());
             let mut s = super::Speakers::new(&heard, &mut diar);
-            let (segs, all) = std::thread::scope(|sc| {
+            let (segs, _, all) = std::thread::scope(|sc| {
                 sc.spawn(|| {
                     // pieces of 0.1 to 9.7 s, a pause now and then
                     let (mut at, mut k) = (0usize, 7u64);
