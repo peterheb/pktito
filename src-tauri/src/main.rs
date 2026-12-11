@@ -1819,7 +1819,10 @@ fn rehear(app: &AppHandle, p: Rehear) -> Result<Opened, Problem> {
     let rate = decode::RATE as f64;
     let duration = x.len() as f64 / rate;
     let (a, b) = transcribe::passage_cut(&t.segments, p.start, p.end, duration);
-    let (i, j) = ((a * rate) as usize, ((b * rate) as usize).min(x.len()));
+    // heard with a little of the recording about it (PASSAGE_CONTEXT)
+    let pa = (a - transcribe::PASSAGE_CONTEXT).max(0.0);
+    let pb = (b + transcribe::PASSAGE_CONTEXT).min(duration);
+    let (i, j) = ((pa * rate) as usize, ((pb * rate) as usize).min(x.len()));
     let _using = Using::new(&state.transcribing, &model_path);
     let mut slot = state.engine.lock().unwrap();
     let Engine { model, asr, .. } = ensure_engine(&mut slot, &data, &model_path)
@@ -1831,7 +1834,13 @@ fn rehear(app: &AppHandle, p: Rehear) -> Result<Opened, Problem> {
             .map_err(Problem::from)?;
     let name = model.name();
     drop(slot);
-    transcribe::shifted(&mut segs, &mut marks, a);
+    transcribe::shifted(&mut segs, &mut marks, pa);
+    let segs = transcribe::inside(segs, a, b, &t.segments);
+    marks.retain(|m| m.end > a && m.start < b);
+    for m in &mut marks {
+        m.start = m.start.max(a);
+        m.end = m.end.min(b);
+    }
     let segments = std::mem::take(&mut t.segments);
     t.segments = transcribe::splice(segments, a, b, segs, &t.stretches);
     // the marks outside it as they were, and what the model missed in it

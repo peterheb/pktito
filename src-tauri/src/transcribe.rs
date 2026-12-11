@@ -288,6 +288,55 @@ pub fn splice(
     before.into_iter().chain(new).chain(after).collect()
 }
 
+/// The recording on either side of a passage that Transcribe again hears
+/// with it, in seconds; only the words in the passage are kept (inside).
+/// Two, by measure (PickBench's spliced minutes, 2026-12-11, pktito-share
+/// pickbench/markers/passage.py): v2 on the three English minutes 30 dB
+/// down missed 12.7% of their words in the whole recording, and 3.9%, 3.6%,
+/// 2.9%, 8.8% and 11.3% heard again with 0, 1, 2, 3 and 5 s about them;
+/// the other models and languages were the same from 0 to 2 and worse past
+/// it. On conv2.wav's 11 s that v2 writes nothing for, it wrote half with
+/// none about it, all of it with 2 s, less with 5 and none with 10.
+pub const PASSAGE_CONTEXT: f64 = 2.0;
+
+/// The words of segments, heard with PASSAGE_CONTEXT about a to b, that
+/// are the passage's: their middle in it, and none in the time of one of
+/// old's words left in place (outside a to b) by more than a frame of the
+/// model's (80 ms), which is that word heard again: one voice says one word
+/// at a time. A word's middle alone kept conv2's "him." twice, its end
+/// stretched by v2 into the pause after it (24.11-24.51 s, again
+/// 24.35-25.23); each segment cut to its words, one with none gone.
+pub fn inside(segments: Vec<Segment>, a: f64, b: f64, old: &[Segment]) -> Vec<Segment> {
+    let mid = |x: f64, y: f64| (x + y) / 2.0;
+    let near = |x: f64, y: f64| x < a + PASSAGE_CONTEXT || y > b - PASSAGE_CONTEXT;
+    let kept: Vec<(f64, f64)> = old
+        .iter()
+        .flat_map(|s| &s.words)
+        .filter(|w| !(a..=b).contains(&mid(w.start, w.end)) && near(w.start, w.end))
+        .map(|w| (w.start, w.end))
+        .collect();
+    let again = |w: &Word| {
+        kept.iter()
+            .any(|&(x, y)| w.end.min(y) - w.start.max(x) > 0.08)
+    };
+    segments
+        .into_iter()
+        .filter_map(|mut s| {
+            if s.words.is_empty() {
+                let m = mid(s.start, s.end);
+                return (a..=b).contains(&m).then_some(s);
+            }
+            s.words
+                .retain(|w| (a..=b).contains(&mid(w.start, w.end)) && !again(w));
+            let (first, last) = (s.words.first()?, s.words.last()?);
+            s.start = first.start;
+            s.end = last.end;
+            s.text = text_of(&s.words);
+            Some(s)
+        })
+        .collect()
+}
+
 /// A run's segments and marks of a stretch that starts at, in the
 /// recording's time.
 pub fn shifted(segments: &mut [Segment], marks: &mut [Mark], at: f64) {
@@ -1367,6 +1416,28 @@ mod passage {
         );
     }
 
+    /// conv2's edges as v2 heard them with 2 s about the cut: the words
+    /// before and after it heard again, one stretched into the pause, go;
+    /// the passage's own stay.
+    #[test]
+    fn words_heard_twice_go() {
+        let old = vec![
+            seg(
+                &[(23.63, 24.11, "counselled"), (24.11, 24.51, "him.")],
+                None,
+            ),
+            seg(&[(35.55, 35.95, "Hullo,"), (35.95, 36.35, "Bertie")], None),
+        ];
+        let heard = vec![
+            seg(&[(23.63, 24.35, "counseled"), (24.35, 25.23, "him.")], None),
+            seg(&[(25.23, 25.63, "After"), (34.19, 35.15, "Angor.")], None),
+            seg(&[(35.47, 35.87, "Hello,"), (35.87, 36.51, "Bertie.")], None),
+        ];
+        let out = super::inside(heard, 24.51, 35.55, &old);
+        let texts: Vec<&str> = out.iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(texts, ["After Angor."]);
+    }
+
     /// At the recording's edges the cut runs to them.
     #[test]
     fn edges() {
@@ -1425,9 +1496,9 @@ mod files {
     /// `PKAPP_MODEL=cohere-transcribe-2.0-nano.pkf
     /// PKAPP_OTHER=parakeet-tdt-0.6b-v2.pkf PKAPP_SPEECH=conv2.wav cargo
     /// test passage_heard_again -- --ignored --nocapture`: a transcript's
-    /// passage (conv2's 24.5 to 35.6 s, where nano once wrote nothing) heard
-    /// again by another model and spliced in: words in it, and the words on
-    /// either side of it each once
+    /// passage (conv2's 24.5 to 35.6 s, where v2 writes nothing) heard
+    /// again by another model, with PASSAGE_CONTEXT about it, and spliced
+    /// in: words in it, and the words on either side of it each once
     #[test]
     #[ignore]
     fn passage_heard_again() {
@@ -1441,9 +1512,13 @@ mod files {
         let rate = crate::decode::RATE as f64;
         let (old, ..) = run("PKAPP_MODEL", &x);
         let (a, b) = super::passage_cut(&old, 24.513, 35.552, x.len() as f64 / rate);
-        let (mut new, _, mut marks, _) =
-            run("PKAPP_OTHER", &x[(a * rate) as usize..(b * rate) as usize]);
-        super::shifted(&mut new, &mut marks, a);
+        let (pa, pb) = (a - super::PASSAGE_CONTEXT, b + super::PASSAGE_CONTEXT);
+        let (mut new, _, mut marks, _) = run(
+            "PKAPP_OTHER",
+            &x[(pa * rate) as usize..(pb * rate) as usize],
+        );
+        super::shifted(&mut new, &mut marks, pa);
+        let new = super::inside(new, a, b, &old);
         let text = |s: &[super::Segment]| {
             s.iter()
                 .map(|s| s.text.clone())
