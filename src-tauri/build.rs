@@ -284,6 +284,15 @@ fn offered(src: &str, v: &serde_json::Value, engine: [u64; 3], rs: &mut String) 
                     .collect()
             })
             .unwrap_or_default();
+        // the languages it is offered for: its file's, less those models.json
+        // withholds (each with the measurement that says why, which
+        // pktito's tools/catalog.py checks), as pktito's core/editions.c
+        // passes over them
+        let withheld = m.get("withheld").and_then(Value::as_object);
+        let languages: Vec<String> = languages
+            .into_iter()
+            .filter(|l| withheld.is_none_or(|w| !w.contains_key(l)))
+            .collect();
         // its rows, a language's error rate as a fraction, and its release:
         // what editions::best_for picks a model by
         let measured: Vec<String> = m
