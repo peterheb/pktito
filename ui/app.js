@@ -983,19 +983,21 @@ const errOf = (m, lang) => {
   return x ? x[1] : null;
 };
 
-/* Accuracy as five dots, against the most accurate model in the language:
-   five within a tenth of its error rate, one past two and a half times it,
-   so that models a few hundredths of a percent apart look alike (English:
-   the 2B 1.68%, v2 1.92%, nano 1.96%, all four or five) and a model that
-   misses a third of the words does not (Greek: nano 8.4% to the 2B's
-   4.9%, two). None for a model not measured in it. */
-const STEPS = [1.1, 1.3, 1.6, 2.5];
+/* Accuracy as five dots, by how many more words in a hundred a model gets
+   wrong than the most accurate model in the language: five within one,
+   then 2.5, 5 and 10. By the difference and not the ratio (Peter,
+   2026-12-11: they're all pretty good in English): a ratio gave v2 four to
+   the 2B's five for 1.92% to 1.68%, a word in four hundred, where now all
+   four have five; and a model that misses words a reader notices still
+   shows it (Greek: nano 8.4% to the 2B's 4.9%, three; Polish: Ultra 5.7%
+   and nano 5.6% to 2.8%, three). None for a model not measured in it. */
+const STEPS = [1, 2.5, 5, 10];
 function dotsOf(m, lang) {
   const all = st.catalog.map((x) => errOf(x, lang)).filter((x) => x != null);
   const e = errOf(m, lang);
   if (e == null || !all.length) return 0;
-  const r = e / Math.min(...all);
-  return 5 - STEPS.filter((c) => r > c).length;
+  const more = (e - Math.min(...all)) * 100;
+  return 5 - STEPS.filter((c) => more > c).length;
 }
 const dotsHtml = (n) =>
   n
