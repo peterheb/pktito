@@ -102,6 +102,19 @@ pub struct Transcript {
     /// there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub versions: Vec<Version>,
+    /// The passages Transcribe again heard again with another model, in
+    /// the order it did (transcribe_passage): the rest is item.model's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub passages: Vec<Passage>,
+}
+
+/// A passage of a transcript heard again by another model: its stretch of
+/// the recording, in seconds, and the model.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Passage {
+    pub start: f64,
+    pub end: f64,
+    pub model: String,
 }
 
 /// The most earlier versions a transcript keeps: the oldest goes first.
@@ -130,6 +143,8 @@ pub struct Version {
     pub marks: Vec<Mark>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub language: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub passages: Vec<Passage>,
 }
 
 /// An earlier version as the window lists it, to switch to: its place in
@@ -138,6 +153,7 @@ pub struct Version {
 pub struct Shown {
     pub model: String,
     pub finished: u64,
+    pub passages: Vec<Passage>,
 }
 
 impl Transcript {
@@ -148,6 +164,7 @@ impl Transcript {
             .map(|v| Shown {
                 model: v.model.clone(),
                 finished: v.finished,
+                passages: v.passages.clone(),
             })
             .collect()
     }
@@ -166,6 +183,7 @@ impl Transcript {
             hidden: self.hidden,
             marks: self.marks.clone(),
             language: self.language.clone(),
+            passages: self.passages.clone(),
         }
     }
 
@@ -182,6 +200,7 @@ impl Transcript {
         self.hidden = v.hidden;
         self.marks = v.marks;
         self.language = v.language;
+        self.passages = v.passages;
     }
 
     /// old, the transcript of the same file this one takes the place of,
@@ -374,14 +393,20 @@ pub fn use_version(data: &Path, id: &str, n: usize) -> Result<Transcript, Proble
     let now = t.version();
     let v = std::mem::replace(&mut t.versions[n], now);
     t.show(v);
-    replace(data, &t)?;
-    // the list's line says the model and the time too
+    put(data, &t)?;
+    Ok(t)
+}
+
+/// t written in place of the transcript of its id, and its line in the
+/// list with it, which says its model and time too.
+pub fn put(data: &Path, t: &Transcript) -> Result<(), Problem> {
+    replace(data, t)?;
     let mut items = list(data);
-    if let Some(i) = items.iter_mut().find(|i| i.id == id) {
+    if let Some(i) = items.iter_mut().find(|i| i.id == t.item.id) {
         *i = t.item.clone();
         write_list(data, &items).map_err(Problem::from)?;
     }
-    Ok(t)
+    Ok(())
 }
 
 pub fn clear(data: &Path) {
@@ -430,6 +455,7 @@ mod tests {
             marks: Vec::new(),
             language: String::new(),
             versions: Vec::new(),
+            passages: Vec::new(),
         };
         add(&data, &t).unwrap();
         relink(&data, "17", Path::new("content://b/2"), 1234, 99).unwrap();
@@ -490,6 +516,7 @@ mod tests {
             marks: Vec::new(),
             language: String::new(),
             versions: Vec::new(),
+            passages: Vec::new(),
         };
         add(&data, &t).unwrap();
         let mut one = cut[0].clone();
@@ -554,6 +581,7 @@ mod tests {
                 }],
                 language: "en".into(),
                 versions: Vec::new(),
+                passages: Vec::new(),
             }
         };
         let mut old = made("1", "cohere-transcribe-2.0-nano", 100);

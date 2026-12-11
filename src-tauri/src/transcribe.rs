@@ -198,6 +198,113 @@ pub fn language_of(model: &str, segments: &[Segment]) -> Option<String> {
     pktito::language(&words)
 }
 
+/// The stretch of the recording Transcribe again hears again for the
+/// passage start to end (a mark's): from the end of the last word before it
+/// to the start of the first word after, so that no word left in place is
+/// heard twice and none of the speech between them is left out; the
+/// recording's start or end (duration) where there is none.
+pub fn passage_cut(segments: &[Segment], start: f64, end: f64, duration: f64) -> (f64, f64) {
+    let words = segments.iter().flat_map(|s| s.words.iter());
+    let mid = |w: &Word| (w.start + w.end) / 2.0;
+    let a = words
+        .clone()
+        .filter(|w| mid(w) < start)
+        .map(|w| w.end)
+        .fold(0.0, f64::max);
+    let b = words
+        .filter(|w| mid(w) > end)
+        .map(|w| w.start)
+        .fold(duration, f64::min);
+    (a.min(start).max(0.0), b.max(end).min(duration))
+}
+
+/// segments with the words heard between a and b (passage_cut's) in place
+/// of theirs: a segment the cut goes through is cut with it, its words on
+/// either side kept as a segment each, and new's, already in the
+/// recording's time, go between. With stretches, each of new's says whose
+/// it is: the speaker who speaks most over it, or the one before it where
+/// no one is heard.
+pub fn splice(
+    segments: Vec<Segment>,
+    a: f64,
+    b: f64,
+    new: Vec<Segment>,
+    stretches: &[Stretch],
+) -> Vec<Segment> {
+    let part = |words: Vec<Word>, speaker| Segment {
+        start: words[0].start,
+        end: words[words.len() - 1].end,
+        text: text_of(&words),
+        words,
+        speaker,
+    };
+    let (mut before, mut after) = (Vec::new(), Vec::new());
+    for s in segments {
+        if s.words.is_empty() {
+            match (s.start + s.end) / 2.0 {
+                m if m < a => before.push(s),
+                m if m > b => after.push(s),
+                _ => {}
+            }
+            continue;
+        }
+        let mid = |w: &Word| (w.start + w.end) / 2.0;
+        let (mut l, mut r) = (Vec::new(), Vec::new());
+        for w in s.words {
+            if mid(&w) < a {
+                l.push(w)
+            } else if mid(&w) > b {
+                r.push(w)
+            }
+        }
+        if !l.is_empty() {
+            before.push(part(l, s.speaker));
+        }
+        if !r.is_empty() {
+            after.push(part(r, s.speaker));
+        }
+    }
+    let mut last = before.last().and_then(|s| s.speaker);
+    let new = new.into_iter().map(|mut s| {
+        if !stretches.is_empty() {
+            let over = |g: &Stretch| (g.end.min(s.end) - g.start.max(s.start)).max(0.0);
+            let mut by: Vec<(u32, f64)> = Vec::new();
+            for g in stretches {
+                match by.iter_mut().find(|(n, _)| *n == g.speaker) {
+                    Some((_, t)) => *t += over(g),
+                    None => by.push((g.speaker, over(g))),
+                }
+            }
+            let most = by
+                .into_iter()
+                .filter(|(_, t)| *t > 0.0)
+                .max_by(|x, y| x.1.total_cmp(&y.1))
+                .map(|(n, _)| n);
+            s.speaker = most.or(last);
+            last = s.speaker;
+        }
+        s
+    });
+    before.into_iter().chain(new).chain(after).collect()
+}
+
+/// A run's segments and marks of a stretch that starts at, in the
+/// recording's time.
+pub fn shifted(segments: &mut [Segment], marks: &mut [Mark], at: f64) {
+    for s in segments {
+        s.start += at;
+        s.end += at;
+        for w in &mut s.words {
+            w.start += at;
+            w.end += at;
+        }
+    }
+    for m in marks {
+        m.start += at;
+        m.end += at;
+    }
+}
+
 /// A chunk's speech onto the run's, each segment once: one that meets two
 /// chunks comes with both.
 fn add_speech(all: &mut Vec<Span>, more: &[Span]) {
@@ -1177,6 +1284,99 @@ fn sentences(
 }
 
 #[cfg(test)]
+mod passage {
+    use super::{passage_cut, splice, Segment, Stretch, Word};
+
+    fn seg(words: &[(f64, f64, &str)], speaker: Option<u32>) -> Segment {
+        let words: Vec<Word> = words
+            .iter()
+            .map(|&(start, end, text)| Word {
+                start,
+                end,
+                text: text.into(),
+                glued: false,
+            })
+            .collect();
+        Segment {
+            start: words[0].start,
+            end: words[words.len() - 1].end,
+            text: super::text_of(&words),
+            words,
+            speaker,
+        }
+    }
+
+    /// A gap of no words (conv2's 24.5 to 35.6 s): heard again from the
+    /// word before's end to the word after's start, the new words between
+    /// the two sentences and nothing of theirs heard twice.
+    #[test]
+    fn a_gap_is_filled() {
+        let old = vec![
+            seg(&[(21.8, 22.5, "Stuff"), (22.6, 24.5, "him.")], None),
+            seg(&[(35.6, 36.0, "Hullo,"), (36.1, 36.5, "Bertie.")], None),
+        ];
+        let (a, b) = passage_cut(&old, 24.513, 35.552, 60.0);
+        assert_eq!((a, b), (24.5, 35.6));
+        let new = vec![seg(&[(25.0, 25.5, "Hoorah"), (25.6, 26.0, "boys.")], None)];
+        let out = splice(old, a, b, new, &[]);
+        let texts: Vec<&str> = out.iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(texts, ["Stuff him.", "Hoorah boys.", "Hullo, Bertie."]);
+    }
+
+    /// A loop's words inside the passage go, those of its sentence outside
+    /// it stay, as segments of their own; the new words take the speaker
+    /// heard most over them.
+    #[test]
+    fn a_loop_is_replaced() {
+        let old = vec![seg(
+            &[
+                (10.0, 10.4, "We"),
+                (10.5, 11.0, "said"),
+                (12.0, 12.4, "go"),
+                (12.5, 12.9, "go"),
+                (13.0, 13.4, "go"),
+                (20.0, 20.5, "then."),
+            ],
+            Some(1),
+        )];
+        let (a, b) = passage_cut(&old, 11.5, 19.0, 60.0);
+        assert_eq!((a, b), (11.0, 20.0));
+        let new = vec![seg(&[(12.0, 12.5, "going"), (12.6, 13.0, "home")], None)];
+        let heard = [
+            Stretch {
+                start: 9.0,
+                end: 12.2,
+                speaker: 1,
+            },
+            Stretch {
+                start: 12.2,
+                end: 19.0,
+                speaker: 2,
+            },
+        ];
+        let out = splice(old, a, b, new, &heard);
+        let got: Vec<(&str, Option<u32>)> =
+            out.iter().map(|s| (s.text.as_str(), s.speaker)).collect();
+        assert_eq!(
+            got,
+            [
+                ("We said", Some(1)),
+                ("going home", Some(2)),
+                ("then.", Some(1))
+            ]
+        );
+    }
+
+    /// At the recording's edges the cut runs to them.
+    #[test]
+    fn edges() {
+        let old = vec![seg(&[(30.0, 31.0, "end.")], None)];
+        assert_eq!(passage_cut(&old, 2.0, 20.0, 40.0), (0.0, 30.0));
+        assert_eq!(passage_cut(&old, 32.0, 39.0, 40.0), (31.0, 40.0));
+    }
+}
+
+#[cfg(test)]
 mod sent {
     use super::{Sent, SoFar, Stretch};
 
@@ -1222,6 +1422,53 @@ mod sent {
 
 #[cfg(test)]
 mod files {
+    /// `PKAPP_MODEL=cohere-transcribe-2.0-nano.pkf
+    /// PKAPP_OTHER=parakeet-tdt-0.6b-v2.pkf PKAPP_SPEECH=conv2.wav cargo
+    /// test passage_heard_again -- --ignored --nocapture`: a transcript's
+    /// passage (conv2's 24.5 to 35.6 s, where nano once wrote nothing) heard
+    /// again by another model and spliced in: words in it, and the words on
+    /// either side of it each once
+    #[test]
+    #[ignore]
+    fn passage_heard_again() {
+        let var = |k| std::path::PathBuf::from(std::env::var(k).expect(k));
+        let run = |m: &'static str, x: &[f32]| {
+            let model = crate::pktito::Model::load(&var(m)).unwrap();
+            let mut asr = crate::pktito::Asr::new(&model, super::threads_wanted()).unwrap();
+            super::run_windows(&model, &mut asr, x, None, |_, _| {}, || false).unwrap()
+        };
+        let x = crate::decode::decode(&var("PKAPP_SPEECH")).unwrap();
+        let rate = crate::decode::RATE as f64;
+        let (old, ..) = run("PKAPP_MODEL", &x);
+        let (a, b) = super::passage_cut(&old, 24.513, 35.552, x.len() as f64 / rate);
+        let (mut new, _, mut marks, _) =
+            run("PKAPP_OTHER", &x[(a * rate) as usize..(b * rate) as usize]);
+        super::shifted(&mut new, &mut marks, a);
+        let text = |s: &[super::Segment]| {
+            s.iter()
+                .map(|s| s.text.clone())
+                .collect::<Vec<_>>()
+                .join(" | ")
+        };
+        println!(
+            "cut {a:.2}-{b:.2}\nold: {}\nnew: {}",
+            text(&old),
+            text(&new)
+        );
+        let out = super::splice(old.clone(), a, b, new.clone(), &[]);
+        println!("out: {}", text(&out));
+        let words = |s: &[super::Segment]| s.iter().map(|s| s.words.len()).sum::<usize>();
+        let kept = |s: &[super::Segment]| {
+            s.iter()
+                .flat_map(|s| &s.words)
+                .filter(|w| (w.start + w.end) / 2.0 < a || (w.start + w.end) / 2.0 > b)
+                .count()
+        };
+        assert!(words(&new) > 0);
+        assert_eq!(words(&out), kept(&old) + words(&new));
+        assert!(out.windows(2).all(|p| p[0].end <= p[1].start + 0.01));
+    }
+
     /// `PKAPP_MODEL=parakeet-tdt-0.6b-v2.pkf
     /// PKAPP_DIARIZER=nemotron-3-diarization.pkf PKAPP_SPEECH=conv2.wav
     /// cargo test speakers_turned_off_partway -- --ignored`: speakers the

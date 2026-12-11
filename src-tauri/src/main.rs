@@ -1659,6 +1659,7 @@ fn job(app: &AppHandle, id: u32, path: &Path, again_with: Again) {
                 marks: marks.clone(),
                 language: language.clone(),
                 versions: Vec::new(),
+                passages: Vec::new(),
             };
             // Transcribe again's: the one before kept, where it is of the
             // file as it is now, whose times it shares
@@ -1774,6 +1775,79 @@ fn use_version(app: AppHandle, id: String, n: usize) -> Result<Opened, Problem> 
     let data = data_dir(&app)?;
     let transcript = recent::use_version(&data, &id, n)?;
     Ok(Opened::of(&app, &data, &id, transcript))
+}
+
+/// Transcribe again for a passage (the dialog's "This passage"): the
+/// transcript id's words from start to end, a mark's, heard again by the
+/// catalog model named, in the language given where the person chose one;
+/// the rest of the transcript as it was, what it was kept as an earlier
+/// version.
+#[derive(Deserialize)]
+struct Rehear {
+    id: String,
+    start: f64,
+    end: f64,
+    model: String,
+    language: Option<String>,
+}
+
+#[tauri::command]
+async fn transcribe_passage(app: AppHandle, passage: Rehear) -> Result<Opened, Problem> {
+    tauri::async_runtime::spawn_blocking(move || rehear(&app, passage))
+        .await
+        .map_err(|e| Problem::from(e.to_string()))?
+}
+
+fn rehear(app: &AppHandle, p: Rehear) -> Result<Opened, Problem> {
+    let _awake = awake::awake("pktito is transcribing");
+    let state = app.state::<AppState>();
+    let data = data_dir(app)?;
+    let old = recent::load(&data, &p.id)?;
+    let mut t = recent::load(&data, &p.id)?;
+    let model_path = model::entry(&p.model)
+        .and_then(|e| model::file_of(&data.join("models"), e))
+        .ok_or_else(|| Problem::new("transcribe.no_model"))?;
+    // the recording as pktito heard it, or the file again if the cache let it go
+    let x = match audiocache::load_any(&heard_dir(app)?, &p.id) {
+        Some(x) => x,
+        None => {
+            let wav = audio::wav_in(&audio_dir(app)?, &p.id);
+            decode::decode(if wav.is_file() { &wav } else { &t.item.path })
+                .map_err(|e| e.problem())?
+        }
+    };
+    let rate = decode::RATE as f64;
+    let duration = x.len() as f64 / rate;
+    let (a, b) = transcribe::passage_cut(&t.segments, p.start, p.end, duration);
+    let (i, j) = ((a * rate) as usize, ((b * rate) as usize).min(x.len()));
+    let _using = Using::new(&state.transcribing, &model_path);
+    let mut slot = state.engine.lock().unwrap();
+    let Engine { model, asr, .. } = ensure_engine(&mut slot, &data, &model_path)
+        .map_err(|why| Problem::new("transcribe.cant_load_model").detail(why))?;
+    asr.set_language(model, p.language.as_deref());
+    let t1 = Instant::now();
+    let (mut segs, _, mut marks, _) =
+        transcribe::run_windows(model, asr, &x[i.min(j)..j], None, |_, _| {}, || false)
+            .map_err(Problem::from)?;
+    let name = model.name();
+    drop(slot);
+    transcribe::shifted(&mut segs, &mut marks, a);
+    let segments = std::mem::take(&mut t.segments);
+    t.segments = transcribe::splice(segments, a, b, segs, &t.stretches);
+    // the marks outside it as they were, and what the model missed in it
+    t.marks.retain(|m| m.end <= a || m.start >= b);
+    t.marks.extend(marks);
+    t.marks.sort_by(|m, n| m.start.total_cmp(&n.start));
+    t.passages.push(recent::Passage {
+        start: a,
+        end: b,
+        model: name,
+    });
+    t.item.finished = recent::now();
+    t.item.transcribed = t1.elapsed().as_secs_f64();
+    t.keep(&old);
+    recent::put(&data, &t)?;
+    Ok(Opened::of(app, &data, &p.id, t))
 }
 
 /// Where the window's player gets a cached transcript's audio on Linux: the
@@ -3067,6 +3141,7 @@ fn main() {
             recent_list,
             open_recent,
             use_version,
+            transcribe_passage,
             reload_audio,
             #[cfg(target_os = "linux")]
             audio_url,

@@ -975,8 +975,13 @@ $("manage-close").onclick = () => closeManage();
    language is the transcript's words' (main.rs, language), and is told to
    a model that takes one only where the person chose another: a model
    left to hear it hears each chunk's own, which a recording that changes
-   language needs (libpktito's docs/COHERE.md). */
-let redo = null; // { f, from, lang, guess, pick, more, dl }
+   language needs (libpktito's docs/COHERE.md).
+
+   From a mark, the dialog starts on its passage alone (This passage): the
+   words there heard again by the model chosen and put in place of the
+   transcript's, the rest as it was (main.rs, transcribe_passage); Whole
+   recording runs the file again. */
+let redo = null; // { f, from, mark, whole, lang, guess, pick, more, dl, busy }
 
 const errOf = (m, lang) => {
   const x = (m.measured || []).find(([l]) => l === lang);
@@ -1036,13 +1041,15 @@ function redoModels(lang) {
     );
 }
 
-function openRedo(f, from) {
+function openRedo(f, from, mark) {
   if (!$("redo").hidden) return;
   const langs = redoLangs().map((x) => x.c);
   const said = [f.language, ownLang(), "en"].find((l) => langs.includes(l));
   redo = {
     f,
     from,
+    mark: mark || null,
+    whole: !mark,
     lang: said,
     guess: said,
     pick: null,
@@ -1075,7 +1082,7 @@ function renderRedo() {
   // the pick among those shown, however many Show more would leave out
   const at = models.findIndex((m) => m.name === redo.pick);
   const shown = redo.more ? models : models.slice(0, Math.max(2, at + 1));
-  const going = !!redo.dl;
+  const going = !!redo.dl || !!redo.busy;
   const rows = shown.map((m, i) => {
     const best = i === 0 && errOf(m, lang) != null;
     const sub = [
@@ -1102,7 +1109,19 @@ function renderRedo() {
       : `<span class="pk-dots"></span>`) +
     `<span class="pk-redo-size"></span></div>`;
   const more = models.length - shown.length;
+  // the mark's passage or the whole recording, as two halves of a switch
+  const k = redo.mark;
+  const range = k
+    ? `<span class="pk-redo-range">${esc(clock(k.start))}\u2013${esc(clock(k.end))}</span>`
+    : "";
+  const scope = k
+    ? `<div class="pk-redo-scope" role="radiogroup" aria-label="${esc(t("redo.scope"))}">` +
+      `<button type="button" role="radio" aria-checked="${!redo.whole}" data-scope="passage"${going ? " disabled" : ""}>` +
+      esc(t("redo.passage", { range: "\u2063" })).replace("\u2063", range) +
+      `</button><button type="button" role="radio" aria-checked="${redo.whole}" data-scope="whole"${going ? " disabled" : ""}>${esc(t("redo.whole"))}</button></div>`
+    : "";
   $("redo-body").innerHTML =
+    scope +
     `<div class="pk-redo-lang"><span class="pk-small" id="redo-lang-label">${esc(t("redo.language"))}</span>` +
     `<button class="pk-btn pk-redo-chip" id="redo-lang" type="button" aria-haspopup="menu" aria-expanded="false" aria-describedby="redo-lang-label"${going ? " disabled" : ""}>${esc(langName(lang))}${ICON.down}</button></div>` +
     `<div class="pk-redo-list" role="radiogroup" aria-label="${esc(t("redo.models"))}">` +
@@ -1113,10 +1132,12 @@ function renderRedo() {
     (more > 0 && !going
       ? `<button class="pk-btn pk-btn-ghost pk-redo-more" type="button" data-more="1">${esc(t("redo.more", { n: num(more) }))}</button>`
       : "") +
-    `</div><p class="pk-small pk-redo-kept">${esc(t("redo.kept"))}</p>`;
+    `</div><p class="pk-small pk-redo-kept">${esc(t(redo.whole ? "redo.kept" : "redo.kept_passage"))}</p>`;
   const m = models.find((x) => x.name === redo.pick);
   let foot;
-  if (going) {
+  if (redo.busy) {
+    foot = `<span class="pk-small pk-redo-state" role="status">${esc(t("redo.hearing"))}</span>`;
+  } else if (going) {
     const d = redo.dl;
     const sizes = { got: num(mb(d.got)), total: num(mb(d.total)) };
     const failed = d.step === "failed";
@@ -1141,6 +1162,13 @@ $("redo").addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b) return;
   if (b.id === "redo-lang") return redoLangMenu(b, !e.detail);
+  if (b.dataset.scope) {
+    redo.whole = b.dataset.scope === "whole";
+    renderRedo();
+    return $("redo-body")
+      .querySelector(`[data-scope="${b.dataset.scope}"]`)
+      ?.focus({ preventScroll: true });
+  }
   if (b.dataset.more) {
     redo.more = true;
     renderRedo();
@@ -1207,6 +1235,7 @@ async function redoGo() {
   }
   const { f, lang, guess } = redo;
   redo.dl = null;
+  if (!redo.whole) return redoPassage(m, lang !== guess ? lang : null);
   closeRedo();
   f.redo = {
     model: m.name,
@@ -1214,6 +1243,42 @@ async function redoGo() {
     keep: true,
   };
   again(f);
+}
+
+/* The passage alone, the dialog open and still while it is heard: a mark
+   is a minute or two, a few seconds' work. The transcript comes back with
+   the passage's new words in it and the one before kept (main.rs,
+   transcribe_passage). */
+async function redoPassage(m, language) {
+  const { f, mark } = redo;
+  redo.busy = true;
+  renderRedo();
+  try {
+    const o = await invoke("transcribe_passage", {
+      passage: {
+        id: f.recentId,
+        start: mark.start,
+        end: mark.end,
+        model: m.name,
+        language,
+      },
+    });
+    Object.assign(f, opened(o));
+    if (redo && redo.f === f) {
+      redo.busy = false;
+      closeRedo();
+    }
+    mainKey = "";
+    render();
+    recent = await invoke("recent_list").catch(() => recent);
+    if (sideMode() === "open") renderReady();
+  } catch (err) {
+    if (redo) {
+      redo.busy = false;
+      renderRedo();
+    }
+    toastErr(err);
+  }
 }
 
 async function redoDownload(s) {
@@ -1245,19 +1310,28 @@ const madeWhen = (secs) =>
     minute: "2-digit",
   });
 
+/* the passages another model heard again in a version, each said so */
+const heardAgain = (passages) =>
+  (passages || []).map((p) =>
+    t("versions.passage", {
+      model: nameOfModel(p.model),
+      range: `${clock(p.start)}\u2013${clock(p.end)}`,
+    }),
+  );
+
 function versionsMenu(anchor, keys) {
   const f = current();
   if (!f || !f.earlier || !f.earlier.length) return;
   const items = [
     `<button class="pk-mi" type="button" role="menuitemradio" aria-checked="true" data-n="-1">` +
-      `<span>${esc(nameOfModel(f.model))}</span><small class="pk-sub">${esc(t("versions.now"))}</small>${ICON.check}</button>`,
+      `<span>${esc(nameOfModel(f.model))}</span><small class="pk-sub">${esc([t("versions.now"), ...heardAgain(f.passages)].join(DOT))}</small>${ICON.check}</button>`,
     ...f.earlier
       .map((v, n) => ({ v, n }))
       .sort((a, b) => b.v.finished - a.v.finished)
       .map(
         ({ v, n }) =>
           `<button class="pk-mi" type="button" role="menuitemradio" aria-checked="false" data-n="${n}">` +
-          `<span>${esc(nameOfModel(v.model))}</span><small class="pk-sub">${esc(madeWhen(v.finished))}</small></button>`,
+          `<span>${esc(nameOfModel(v.model))}</span><small class="pk-sub">${esc([madeWhen(v.finished), ...heardAgain(v.passages)].join(DOT))}</small></button>`,
       ),
   ];
   openMenu(anchor, keys, items.join(""), "down", (m) => {
@@ -1741,6 +1815,7 @@ const opened = (t) => ({
   model: t.model,
   language: t.language || "",
   earlier: t.earlier || [],
+  passages: t.passages || [],
   proposed: t.proposed || [],
   undo: null,
 });
@@ -2106,6 +2181,7 @@ listen("job", (e) => {
       names: j.names || [],
       diarizer: j.diarizer || "",
       language: j.language || "",
+      passages: [],
       earlier: j.earlier || [],
       // Transcribe again's choice is done with
       redo: null,
@@ -2888,9 +2964,19 @@ $("transcript").addEventListener("click", (e) => {
     f = current();
   const nb = e.target.closest(".pk-speaker, .pk-sdot");
   if (nb) return openWho(nb);
-  // a mark's other model: Manage models until Transcribe again is here
+  // a mark's other model: Transcribe again, on its passage
   const tryIt = e.target.closest(".pk-unheard-try");
-  if (tryIt) return f && openRedo(f, tryIt);
+  if (tryIt) {
+    const at = Number(tryIt.closest(".pk-unheard").dataset.t);
+    return (
+      f &&
+      openRedo(
+        f,
+        tryIt,
+        (f.marks || []).find((k) => k.start === at),
+      )
+    );
+  }
   // a mark plays from where its passage starts
   const mk = e.target.closest(".pk-unheard");
   if (mk && f && modeOf(f) === "review")

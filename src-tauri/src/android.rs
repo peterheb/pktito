@@ -1106,6 +1106,7 @@ pub extern "system" fn Java_net_pktito_app_Engine_keep<'a>(
                 marks: Vec::new(),
                 language: String::new(),
                 versions: Vec::new(),
+                passages: Vec::new(),
             };
             if let Err(why) = recent::add(&data, &t) {
                 return throw(env, &why).map(|_| JObject::null());

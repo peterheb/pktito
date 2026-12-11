@@ -1425,6 +1425,7 @@ mod tests {
             marks: Vec::new(),
             language: String::new(),
             versions: Vec::new(),
+            passages: Vec::new(),
         };
         recent::add(data, &t).unwrap();
     }

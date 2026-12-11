@@ -930,6 +930,7 @@ pub unsafe extern "C" fn pkapp_keep(
                 marks: Vec::new(),
                 language: String::new(),
                 versions: Vec::new(),
+                passages: Vec::new(),
             },
         )?;
         let mut out = listed(&data);
