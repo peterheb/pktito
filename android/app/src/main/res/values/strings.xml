@@ -160,22 +160,21 @@
     <!-- The models: the catalog's words (catalog.*), the model menu
          (models.*), the setup screen (setup.*), a download (download.*), a
          model file of one's own (model_file.*) -->
-    <string name="catalog_english">English</string>
+    <string name="catalog_english">Parakeet v2</string>
     <string name="catalog_english_about">English only</string>
-    <string name="catalog_multilingual">Multilingual</string>
+    <string name="catalog_multilingual">Parakeet Ultra</string>
     <string name="catalog_multilingual_about">24 European languages</string>
     <string name="catalog_cohere_nano">Cohere nano</string>
     <string name="catalog_cohere_nano_about">14 languages, Chinese, Japanese, Korean and Arabic among them</string>
     <string name="catalog_cohere">Cohere 2B</string>
     <string name="catalog_cohere_about">14 languages, larger and more accurate than nano</string>
-    <string name="models_named">%1$s model</string>
     <string name="models_downloaded">Downloaded</string>
     <string name="models_open_file">Open a model file…</string>
     <string name="models_using">Using the %1$s model</string>
     <string name="models_using_file">Using %1$s</string>
     <string name="models_ready">%1$s model ready</string>
-    <!-- once Parakeet Ultra has taken v3's place; %1$s is the model's name in the menu, "Multilingual" (models.replaced) -->
-    <string name="models_replaced">%1$s is now Parakeet Ultra</string>
+    <!-- once Parakeet Ultra has taken v3's place; %1$s is its name in the menu, "Parakeet Ultra" (models.replaced) -->
+    <string name="models_replaced">%1$s replaces Parakeet v3</string>
     <string name="models_manage">Manage models…</string>
     <!-- Manage models (manage.*), which the desktop's Store edition has
          where the others show the folder; the Android-only ones say so -->
@@ -217,10 +216,10 @@
     <string name="manage_update_get">Update</string>
     <!-- Manage models, the row that offers the model that took a retired one's place while the retired one is in use; its button is manage_get (manage.better) -->
     <string name="manage_better">Parakeet Ultra</string>
-    <!-- under it; %1$s is the model's name in the menu, "Multilingual", %2$s its megabytes (manage.better_text) -->
-    <string name="manage_better_text">More accurate %1$s model&#160;· %2$s&#160;MB</string>
-    <!-- the start screen's line for it alone; %1$s is the model's name in the menu (offers.better) -->
-    <string name="offers_better">Parakeet Ultra, a more accurate %1$s model, is available.</string>
+    <!-- under it; %1$s is its megabytes (manage.better_text) -->
+    <string name="manage_better_text">More accurate than Parakeet v3&#160;· %1$s&#160;MB</string>
+    <!-- the start screen's line for it alone (offers.better) -->
+    <string name="offers_better">Parakeet Ultra, more accurate than Parakeet v3, is available.</string>
     <!-- the start screen's line for what this version offers that is not downloaded, beside models_manage: it is not said again until something else is offered (upgrade.not_now) -->
     <string name="upgrade_not_now">Not now</string>
     <!-- the start screen's line where one thing is offered; %1$s is the model's name in the menu (offers.*) -->

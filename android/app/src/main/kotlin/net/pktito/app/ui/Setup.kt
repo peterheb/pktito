@@ -785,12 +785,7 @@ fun ModelButton(
     val p = pk
     val res = LocalResources.current
     var open by remember { mutableStateOf(false) }
-    val label =
-        own
-            ?: offers
-                .find { it.name == model }
-                ?.let { stringResource(R.string.models_named, Models.label(res, it.key)) }
-            ?: ""
+    val label = own ?: offers.find { it.name == model }?.let { Models.label(res, it.key) } ?: ""
     val check =
         @Composable { Icon(Icons.check, null, tint = p.ink, modifier = Modifier.size(16.dp)) }
     Box {

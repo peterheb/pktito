@@ -488,7 +488,7 @@ class Shots {
         shot("recent-clear", true, act = askClear) { Ready(recent, readyActions, models) }
 
     private val modelMenu = {
-        compose.onNodeWithText("English model").performClick()
+        compose.onNodeWithText("Parakeet v2").performClick()
         compose.onNode(isPopup())
     }
 
@@ -617,7 +617,7 @@ class Shots {
     @Test
     fun manageToast() =
         shot("manage-toast", false, act = manageUp) {
-            manageModels(both = true, toast = "Using the Multilingual model")
+            manageModels(both = true, toast = "Using the Parakeet Ultra model")
         }
 
     @Test
@@ -633,7 +633,7 @@ class Shots {
     @Test
     fun manageTabToast() =
         shot("manage-toast", false, tab = 1, act = manageUp) {
-            manageModels(both = true, toast = "Using the Multilingual model", compact = false)
+            manageModels(both = true, toast = "Using the Parakeet Ultra model", compact = false)
         }
 
     @Test
@@ -2029,7 +2029,7 @@ class Shots {
     // a retired model in use: its successor is offered, never downloaded unasked (Peter,
     // 2026-11-26): the start screen's one line, and Manage models' row for it under the
     // retired model's own row
-    private val better = "Parakeet Ultra, a more accurate Multilingual model, is available."
+    private val better = "Parakeet Ultra, more accurate than Parakeet v3, is available."
 
     private fun offering(text: String) = ReadyActions({}, {}, {}, {}, {}, offer = text)
 

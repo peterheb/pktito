@@ -184,7 +184,7 @@ fun Manage(
                             "better:${o.name}",
                             res.getString(R.string.manage_better),
                             AnnotatedString(
-                                res.getString(R.string.manage_better_text, label, mb(o.bytes))
+                                res.getString(R.string.manage_better_text, mb(o.bytes))
                             ),
                             0,
                             res.getString(R.string.manage_get),

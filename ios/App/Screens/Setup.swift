@@ -634,7 +634,7 @@ struct ModelMenu: View {
         let m = Models.shared
         let title =
             m.own?.lastPathComponent ?? m.offers.first { $0.name == m.model }.map {
-                L("models_named", label($0.key))
+                label($0.key)
             } ?? ""
         Menu {
             ForEach(m.offers) { o in

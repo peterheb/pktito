@@ -86,7 +86,8 @@ class Offer(
     },
     /**
      * For a model the catalog no longer offers that is here (model.rs, RETIRED), the one that took
-     * its place: v3, Multilingual until 0.9.9, and Parakeet Ultra. Null for the catalog's own.
+     * its place: v3, the multilingual model until 0.9.9, and Parakeet Ultra. Null for the catalog's
+     * own.
      */
     val retiredBy: String? = null,
 ) {
@@ -362,7 +363,7 @@ object Models {
                 out +=
                     Notice(
                         "better:${o.name}",
-                        res.getString(R.string.offers_better, label),
+                        res.getString(R.string.offers_better),
                     )
             if (o.faster > 0)
                 out +=

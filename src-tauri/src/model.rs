@@ -310,7 +310,7 @@ include!(concat!(env!("OUT_DIR"), "/catalog.rs"));
 /// pktito-tools' conversions of NVIDIA's checkpoints and of Moondream's
 /// Parakeet Ultra, post-trained from NVIDIA's v3 (CC-BY-4.0), with what the
 /// window says of each; what each one does is from its model card.
-/// Multilingual is Ultra from 0.9.9: on FLEURS's 25 languages its word error
+/// Parakeet Ultra is the multilingual model from 0.9.9: on FLEURS's 25 languages its word error
 /// rate is 15.8% below v3's (12.62% to 10.62%, better in 23 of them), and on
 /// long recordings 18% below v3's with the retry on (pktito's PKT-47, Studio,
 /// 2026-11-17). English stays v2, which is ahead of Ultra on LibriSpeech
@@ -325,7 +325,7 @@ pub const CATALOG: &[Entry] = &[
     Entry {
         name: "parakeet-tdt-0.6b-v2",
         key: "english",
-        label: "English",
+        label: "Parakeet v2",
         about: "English only",
         languages: PARAKEET_TDT_0_6B_V2_LANGUAGES,
         accuracy: "",
@@ -338,7 +338,7 @@ pub const CATALOG: &[Entry] = &[
     Entry {
         name: "parakeet-ultra",
         key: "multilingual",
-        label: "Multilingual",
+        label: "Parakeet Ultra",
         about: "25 European languages",
         languages: PARAKEET_ULTRA_LANGUAGES,
         // the model card's table of each language's word error rate
@@ -386,14 +386,14 @@ pub struct Retired {
     pub by: &'static str,
 }
 
-/// v3, Multilingual until 0.9.9, whose place Parakeet Ultra took (Peter,
+/// v3, the multilingual model until 0.9.9, whose place Parakeet Ultra took (Peter,
 /// 2026-11-23: in its place by itself, with a line to say so).
 pub const RETIRED: &[Retired] = &[Retired {
     entry: Entry {
         name: "parakeet-tdt-0.6b-v3",
         key: "multilingual",
-        label: "v3",
-        about: "the earlier Multilingual",
+        label: "Parakeet v3",
+        about: "the multilingual model before Parakeet Ultra",
         languages: PARAKEET_TDT_0_6B_V3_LANGUAGES,
         accuracy: "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3#multilingual-asr",
         measured: PARAKEET_TDT_0_6B_V3_MEASURED,

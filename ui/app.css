@@ -778,8 +778,11 @@ html[data-chrome="win"][data-head-under] .pk-head {
    wordmark is on its left: its padding outside it (Peter's screenshot,
    2026-10-22), and the chevron's own margin in its 16 px box, 3.3 px with
    its stroke's cap, which at -12 left its ink 3.3 px in (the layout audit,
-   2026-11-01) */
-#ready-model {
+   2026-11-01). On its row, not on it: WebKit sized the row to the button
+   less the margin and then fit the button in that, 15 px short, so
+   "Parakeet Ultra" ended in an ellipsis with the side's room to spare
+   (the UI harness, 2026-12-11: 120 px of its 135) */
+.pk-how {
   margin-right: -15px;
 }
 /* its focus ring inside its box: 2 px out, as the other buttons', it ended

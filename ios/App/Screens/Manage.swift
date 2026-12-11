@@ -192,7 +192,7 @@ struct Manage: View {
                     out.append(
                         Kept(
                             id: "better:" + o.name, title: L("manage_better"),
-                            note: L("manage_better_text", name, mb(o.bytes)), bytes: 0,
+                            note: L("manage_better_text", mb(o.bytes)), bytes: 0,
                             act: L("manage_get"), ask: nil
                         ) { Downloads.shared.start(o) })
                 }

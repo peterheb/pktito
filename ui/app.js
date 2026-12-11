@@ -428,7 +428,7 @@ async function refresh() {
 /* What this build has for this computer that is not here, each never
    downloaded unasked (Peter, 2026-11-26) and all told the same way (Peter,
    2026-12-04: one policy where each had its own): a retired model's
-   successor (st.upgrade: Parakeet Ultra in v3's place as Multilingual), an
+   successor (st.upgrade: Parakeet Ultra in v3's place), an
    NPU's edition of a model that runs here, the catalog's newer files for
    one, and the speaker model an update of the app added to the set while
    Speakers was on. The build's catalog against the models folder: nothing
@@ -512,9 +512,7 @@ function modelLabel(long) {
   if (st.model_file) return baseName(st.model_file);
   const m = inUse();
   if (!m) return t("models.choose");
-  return long
-    ? `${labelOf(m)}${DOT}${m.name}`
-    : t("models.named", { label: labelOf(m) });
+  return long ? `${labelOf(m)}${DOT}${m.name}` : labelOf(m);
 }
 
 /* a catalog model's name and what it transcribes, in the window's words */
@@ -723,7 +721,7 @@ function renderManage() {
     )
       rows.push(
         `<li><div class="pk-kept-text"><span class="pk-ui" id="offer-upgrade">${esc(t("manage.better"))}</span>` +
-          `<small class="pk-small">${esc(t("manage.better_text", { label: labelOf(m), mb: num(mb(m.bytes)) }))}</small></div>` +
+          `<small class="pk-small">${esc(t("manage.better_text", { mb: num(mb(m.bytes)) }))}</small></div>` +
           `<button class="pk-btn" type="button" data-upgrade="1" aria-describedby="offer-upgrade">${esc(t("manage.get"))}</button></li>`,
       );
   }

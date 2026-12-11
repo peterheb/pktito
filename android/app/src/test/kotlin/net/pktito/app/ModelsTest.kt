@@ -75,7 +75,7 @@ class ModelsTest {
             dir,
             JSONObject(
                 """
-                {"name": "parakeet-tdt-0.6b-v2", "key": "english", "label": "English",
+                {"name": "parakeet-tdt-0.6b-v2", "key": "english", "label": "Parakeet v2",
                  "about": "", "languages": ["en"], "accuracy": "",
                  "editions": [
                    {"id": "cpu", "runtime": {"kind": "cpu"},

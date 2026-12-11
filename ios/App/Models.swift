@@ -262,7 +262,7 @@ final class Models {
         for o in offers {
             let name = label(o.key)
             if o.name == successor, !o.have, o.partial == 0 {
-                out.append(("better:\(o.name)", L("offers_better", name)))
+                out.append(("better:\(o.name)", L("offers_better")))
             }
             if o.faster > 0 {
                 out.append(

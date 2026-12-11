@@ -278,7 +278,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "English"
+            "value": "Parakeet v2"
           }
         }
       }
@@ -300,7 +300,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Multilingual"
+            "value": "Parakeet Ultra"
           }
         }
       }
@@ -1139,12 +1139,12 @@
     },
     "manage_better_text": {
       "extractionState": "manual",
-      "comment": "under it; %1$s is the model's name in the menu, \"Multilingual\", %2$s its megabytes (manage.better_text)",
+      "comment": "under it; %1$s is its megabytes (manage.better_text)",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "More accurate %1$@ model · %2$@ MB"
+            "value": "More accurate than Parakeet v3 · %1$@ MB"
           }
         }
       }
@@ -1530,17 +1530,6 @@
         }
       }
     },
-    "models_named": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ model"
-          }
-        }
-      }
-    },
     "models_open_file": {
       "extractionState": "manual",
       "localizations": {
@@ -1565,12 +1554,12 @@
     },
     "models_replaced": {
       "extractionState": "manual",
-      "comment": "once Parakeet Ultra has taken v3's place; %1$s is the model's name in the menu, \"Multilingual\" (models.replaced)",
+      "comment": "once Parakeet Ultra has taken v3's place; %1$s is its name in the menu, \"Parakeet Ultra\" (models.replaced)",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ is now Parakeet Ultra"
+            "value": "%1$@ replaces Parakeet v3"
           }
         }
       }
@@ -1812,12 +1801,12 @@
     },
     "offers_better": {
       "extractionState": "manual",
-      "comment": "the start screen's line for it alone; %1$s is the model's name in the menu (offers.better)",
+      "comment": "the start screen's line for it alone (offers.better)",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Parakeet Ultra, a more accurate %1$@ model, is available."
+            "value": "Parakeet Ultra, more accurate than Parakeet v3, is available."
           }
         }
       }
