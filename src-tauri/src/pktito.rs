@@ -310,10 +310,11 @@ extern "C" {
     // o NULL: pktito's defaults (pk_transcribe_defaults): chunks of 30.72 s at
     // most, the far side of a cut in mid-sentence heard, and the retry. The
     // call copies *x and reads it only until it returns.
+    fn pk_transcribe_defaults(m: *const RawModel, o: *mut Opts);
     fn pk_asr_transcribe(
         a: *mut RawAsr,
         x: *const Audio,
-        o: *const c_void,
+        o: *const Opts,
         f: unsafe extern "C" fn(*mut c_void, *const ChunkOut) -> c_int,
         arg: *mut c_void,
     ) -> c_int;
@@ -897,9 +898,29 @@ impl Drop for Model {
     }
 }
 
+/// pk_ask, field for field: what a caller says of a recording.
+#[repr(C)]
+struct Ask {
+    language: *const c_char,
+    context: *const c_char,
+    style: c_int,
+}
+
+/// pk_transcribe_opts, field for field.
+#[repr(C)]
+struct Opts {
+    max_chunk_s: f64,
+    retry: c_int,
+    context: c_int,
+    ask: Ask,
+}
+
 /// A transcriber: its own working memory and thread pool, one caller at a time.
 pub struct Asr {
     raw: *mut RawAsr,
+    /// The model's defaults with the language a person chose (set_language),
+    /// and that language's code, which opts points into; None: the defaults.
+    opts: Option<(Opts, CString)>,
 }
 
 unsafe impl Send for Asr {}
@@ -911,7 +932,25 @@ impl Asr {
         if raw.is_null() {
             return Err("not enough memory to start transcribing".into());
         }
-        Ok(Asr { raw })
+        Ok(Asr { raw, opts: None })
+    }
+
+    /// The language the next runs are told is spoken, a code of model's own
+    /// ("de"), where its model takes one (Caps::takes_language) and has that
+    /// language; anything else, and None, leaves the model to hear it, as
+    /// it does unasked. The transcriber is model's: this asks it the model's
+    /// defaults (pk_transcribe_defaults), the language put in them.
+    pub fn set_language(&mut self, model: &Model, language: Option<&str>) {
+        let caps = model.caps();
+        self.opts = language
+            .filter(|l| caps.takes_language && caps.languages.iter().any(|x| x == l))
+            .and_then(|l| CString::new(l).ok())
+            .map(|code| {
+                let mut o: Opts = unsafe { std::mem::zeroed() };
+                unsafe { pk_transcribe_defaults(model.raw(), &mut o) };
+                o.ask.language = code.as_ptr();
+                (o, code)
+            });
     }
 
     /// 16 kHz mono samples of any length transcribed as pktito transcribes
@@ -1013,7 +1052,9 @@ impl Asr {
             pk_asr_transcribe(
                 self.raw,
                 audio,
-                ptr::null(),
+                self.opts
+                    .as_ref()
+                    .map_or(ptr::null(), |(o, _)| o as *const Opts),
                 chunk::<F>,
                 &mut call as *mut Call<F> as *mut c_void,
             )

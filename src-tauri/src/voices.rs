@@ -1423,6 +1423,8 @@ mod tests {
             diarizer: "d".into(),
             hidden: false,
             marks: Vec::new(),
+            language: String::new(),
+            versions: Vec::new(),
         };
         recent::add(data, &t).unwrap();
     }

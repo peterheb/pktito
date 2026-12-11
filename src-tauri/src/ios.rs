@@ -928,6 +928,8 @@ pub unsafe extern "C" fn pkapp_keep(
                 diarizer: t.diarizer,
                 hidden: t.hidden,
                 marks: Vec::new(),
+                language: String::new(),
+                versions: Vec::new(),
             },
         )?;
         let mut out = listed(&data);

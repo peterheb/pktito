@@ -2103,6 +2103,153 @@ html:not([data-chrome="win"]) .pk-head > #stop {
   max-height: min(760px, 100%);
   width: min(480px, 100%);
 }
+/* Transcribe again (the 1.0 mocks' Again): a sheet as Manage models is,
+   560 wide; the language, the models as rows of a radio group, the chosen
+   one raised on --surface and ringed in ink, each with its accuracy's dots
+   and its size in a column of their own; Cancel and the primary under it */
+.pk-redo-box {
+  height: auto;
+  max-height: min(760px, 100%);
+  width: min(560px, 100%);
+}
+.pk-redo-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-bottom: 8px;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.pk-redo-lang {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.pk-redo-lang .pk-small {
+  min-width: 72px;
+}
+.pk-redo-chip svg {
+  width: 14px;
+  height: 14px;
+}
+.pk-redo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pk-redo-row,
+.pk-redo-made {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-ui);
+}
+.pk-redo-row {
+  cursor: pointer;
+}
+.pk-redo-row:hover {
+  background: var(--tint);
+}
+.pk-redo-row.is-on {
+  background: var(--surface);
+  box-shadow: 0 0 0 2px var(--ink);
+}
+.pk-redo-row input {
+  margin: 0;
+  accent-color: var(--ink);
+}
+.pk-redo-row input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.pk-redo-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.pk-redo-name {
+  font: 700 15px/1.3 var(--font-sans);
+}
+.pk-redo-made {
+  padding-top: 10px;
+  padding-bottom: 10px;
+  color: var(--ink-muted);
+  font: 400 14px/1.4 var(--font-sans);
+}
+/* the radio's width, so that the row's words start under the others' */
+.pk-redo-pad {
+  width: 13px;
+  flex: none;
+}
+.pk-dots {
+  display: flex;
+  gap: 3px;
+  width: 52px;
+  flex: none;
+}
+.pk-dots span {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink-muted) 40%, var(--ground));
+}
+.pk-dots span.is-on {
+  background: currentColor;
+}
+.pk-redo-size {
+  width: 120px;
+  flex: none;
+  text-align: right;
+  font: 400 13px/1.4 var(--font-mono);
+  color: var(--ink-muted);
+}
+.pk-redo-more {
+  align-self: flex-start;
+  margin-left: 2px;
+}
+.pk-redo-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 8px 24px 20px;
+}
+.pk-redo-state {
+  margin-right: auto;
+}
+/* the versions' button after the file's name: its model's, quiet */
+.pk-made {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-ui);
+  background: transparent;
+  color: var(--ink-muted);
+  font: 400 13px/1 var(--font-sans);
+  cursor: pointer;
+}
+.pk-made:hover {
+  background: var(--tint);
+  color: var(--ink);
+}
+.pk-made:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.pk-made svg {
+  width: 14px;
+  height: 14px;
+}
+.pk-made[hidden] {
+  display: none;
+}
 .pk-kept li {
   display: flex;
   align-items: center;

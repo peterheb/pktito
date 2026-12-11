@@ -774,9 +774,15 @@ fn choose_model(app: AppHandle, name: String) -> Result<(), Problem> {
 }
 
 /// Download a catalog model, or go on with its download; once it checks it
-/// is the model in use. "download" events say how it goes.
+/// is the model in use, but with only, for Transcribe again, whose run is
+/// the model's alone. "download" events say how it goes.
 #[tauri::command]
-fn download_model(app: AppHandle, state: State<'_, AppState>, name: String) -> Result<(), Problem> {
+fn download_model(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    name: String,
+    only: Option<bool>,
+) -> Result<(), Problem> {
     let e = model::entry(&name).ok_or("no such model")?;
     let dir = data_dir(&app)?.join("models");
     let mut slot = state.download.lock().unwrap();
@@ -795,7 +801,7 @@ fn download_model(app: AppHandle, state: State<'_, AppState>, name: String) -> R
         }
     }
     // what Manage models offers: a download, Faster or an update
-    let fresh = model::runs(&dir, e).is_none();
+    let fresh = model::runs(&dir, e).is_none() && only != Some(true);
     let Some(job) = download::Job::new(e, &dir) else {
         return Ok(());
     };
@@ -1259,6 +1265,12 @@ struct JobEvent {
     /// Once it is done: the passages where the model likely failed.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     marks: Vec<transcribe::Mark>,
+    /// Once it is done: its words' language ("" where it can't be told),
+    /// and the earlier versions kept (Again's keep).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    language: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    earlier: Vec<recent::Shown>,
     /// Once it is done: the transcript as it ended, which the window shows
     /// in place of the sentences that came as it went. A run with speakers
     /// is made again at the end from the held run's rows as they ended
@@ -1289,14 +1301,33 @@ struct JobEvent {
     problem: Option<Problem>,
 }
 
-#[tauri::command]
-async fn transcribe(app: AppHandle, id: u32, path: String) -> Result<(), Problem> {
-    tauri::async_runtime::spawn_blocking(move || job(&app, id, Path::new(&path)))
-        .await
-        .map_err(|e| Problem::from(e.to_string()))
+/// Transcribe again's choices (the window's dialog): the catalog model to
+/// run, for this run alone, the app's own staying as it was; the language
+/// its words are in, where the person chose one the model takes; and
+/// whether the file's transcript now is kept, as an earlier version of the
+/// new one.
+#[derive(Deserialize, Default)]
+struct Again {
+    model: String,
+    language: Option<String>,
+    keep: bool,
 }
 
-fn job(app: &AppHandle, id: u32, path: &Path) {
+#[tauri::command]
+async fn transcribe(
+    app: AppHandle,
+    id: u32,
+    path: String,
+    again: Option<Again>,
+) -> Result<(), Problem> {
+    tauri::async_runtime::spawn_blocking(move || {
+        job(&app, id, Path::new(&path), again.unwrap_or_default())
+    })
+    .await
+    .map_err(|e| Problem::from(e.to_string()))
+}
+
+fn job(app: &AppHandle, id: u32, path: &Path, again_with: Again) {
     // the computer awake from the file's reading to its transcript's end,
     // let go on this thread when the job returns (awake.rs)
     let _awake = awake::awake("pktito is transcribing");
@@ -1337,7 +1368,11 @@ fn job(app: &AppHandle, id: u32, path: &Path) {
         Err(why) => return fail(Problem::from(why)),
     };
     let settings = model::load_settings(&data);
-    let Some(model_path) = model::usable(&data, &settings) else {
+    let chosen = match again_with.model.as_str() {
+        "" => model::usable(&data, &settings),
+        name => model::entry(name).and_then(|e| model::file_of(&data.join("models"), e)),
+    };
+    let Some(model_path) = chosen else {
         return fail(Problem::new("transcribe.no_model"));
     };
     // who said what too, with the switch on and the diarizer downloaded
@@ -1409,6 +1444,8 @@ fn job(app: &AppHandle, id: u32, path: &Path) {
                     );
                 }
             };
+            // the language a person chose, or the model's own hearing
+            asr.set_language(model, again_with.language.as_deref());
             // the diarizer's model's name, which the JSON names
             let mut heard_by = String::new();
             let mut speakers = match (&diarizer, dslot.as_mut()) {
@@ -1602,25 +1639,37 @@ fn job(app: &AppHandle, id: u32, path: &Path) {
             // the names the file's speakers were given in its transcript of
             // before, which this one takes the place of (voices::carry)
             let (mut segments, mut stretches) = (segments, stretches);
-            let names = recent::list(&data)
+            let old = recent::list(&data)
                 .into_iter()
                 .find(|i| i.path == path)
-                .and_then(|i| recent::load(&data, &i.id).ok())
-                .map(|old| voices::carry(&data, &old, &key, &mut segments, &mut stretches))
+                .and_then(|i| recent::load(&data, &i.id).ok());
+            let names = old
+                .as_ref()
+                .map(|old| voices::carry(&data, old, &key, &mut segments, &mut stretches))
                 .unwrap_or_default();
-            let kept = recent::add(
-                &data,
-                &recent::Transcript {
-                    item,
-                    peaks,
-                    segments: segments.clone(),
-                    names: names.clone(),
-                    stretches: stretches.clone(),
-                    diarizer: heard_by.clone(),
-                    hidden: false,
-                    marks: marks.clone(),
-                },
-            );
+            let language = transcribe::language_of(&name, &segments).unwrap_or_default();
+            let mut t = recent::Transcript {
+                item,
+                peaks,
+                segments: segments.clone(),
+                names: names.clone(),
+                stretches: stretches.clone(),
+                diarizer: heard_by.clone(),
+                hidden: false,
+                marks: marks.clone(),
+                language: language.clone(),
+                versions: Vec::new(),
+            };
+            // Transcribe again's: the one before kept, where it is of the
+            // file as it is now, whose times it shares
+            if let Some(old) = old
+                .as_ref()
+                .filter(|o| again_with.keep && !o.item.changed(size, modified))
+            {
+                t.keep(old);
+            }
+            let earlier = t.shown();
+            let kept = recent::add(&data, &t);
             if kept.is_ok() && whole {
                 hear_voices(app, &key, &x, &stretches);
             }
@@ -1650,6 +1699,8 @@ fn job(app: &AppHandle, id: u32, path: &Path) {
                 names,
                 diarizer: heard_by,
                 marks,
+                language,
+                earlier,
                 ..Default::default()
             });
         }
@@ -1690,17 +1741,39 @@ struct Opened {
     audio: Option<String>,
     /// Its speakers whose names were proposed (voices.rs), for "Not".
     proposed: Vec<u32>,
+    /// Its earlier versions, to switch to (use_version): the window has
+    /// their models and times, not their words.
+    earlier: Vec<recent::Shown>,
+}
+
+impl Opened {
+    fn of(app: &AppHandle, data: &Path, id: &str, mut transcript: recent::Transcript) -> Opened {
+        let earlier = transcript.shown();
+        transcript.versions = Vec::new();
+        Opened {
+            transcript,
+            audio: wav_there(app, id).map(|p| p.to_string_lossy().into_owned()),
+            proposed: voices::proposed(data, id),
+            earlier,
+        }
+    }
 }
 
 #[tauri::command]
 fn open_recent(app: AppHandle, id: String) -> Result<Opened, Problem> {
     let data = data_dir(&app)?;
     let transcript = recent::load(&data, &id)?;
-    Ok(Opened {
-        transcript,
-        audio: wav_there(&app, &id).map(|p| p.to_string_lossy().into_owned()),
-        proposed: voices::proposed(&data, &id),
-    })
+    Ok(Opened::of(&app, &data, &id, transcript))
+}
+
+/// A transcript's earlier version n shown in its place (Transcribe again's
+/// "you can switch back"), what it showed kept where n was; the transcript
+/// as open_recent gives it.
+#[tauri::command]
+fn use_version(app: AppHandle, id: String, n: usize) -> Result<Opened, Problem> {
+    let data = data_dir(&app)?;
+    let transcript = recent::use_version(&data, &id, n)?;
+    Ok(Opened::of(&app, &data, &id, transcript))
 }
 
 /// Where the window's player gets a cached transcript's audio on Linux: the
@@ -2993,6 +3066,7 @@ fn main() {
             quiet,
             recent_list,
             open_recent,
+            use_version,
             reload_audio,
             #[cfg(target_os = "linux")]
             audio_url,

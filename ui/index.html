@@ -130,6 +130,17 @@
             data-t-aria-label="nav.back"
           ></button>
           <h1 class="pk-ui pk-cut" id="title"></h1>
+          <!-- the model that made the transcript shown, where Transcribe
+               again kept an earlier one: its menu switches between them
+               (app.js, versionsMenu) -->
+          <button
+            class="pk-made"
+            id="made"
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded="false"
+            hidden
+          ></button>
           <span class="pk-spin" id="spin" hidden aria-hidden="true"></span>
           <span class="pk-grow"></span>
           <!-- Find, and Only matches while something is found (app.js,
@@ -195,6 +206,13 @@
             hidden
           ></button>
           <button class="pk-btn pk-btn-ico" id="copy" type="button"></button>
+          <button
+            class="pk-btn"
+            id="redo-open"
+            type="button"
+            data-t="redo.open"
+            hidden
+          ></button>
           <!-- Start again before Save as: the primary at the right end, as on every screen -->
           <button
             class="pk-btn"
@@ -523,6 +541,29 @@
         <div class="pk-notices-body" id="manage-body"></div>
         <!-- under the list: what the models come to, and where they are -->
         <div class="pk-sheet-foot" id="manage-foot" hidden></div>
+      </div>
+    </div>
+
+    <!-- Transcribe again: the whole recording again with another model, the
+     transcript now kept as an earlier version; app.js fills it (openRedo) -->
+    <div class="pk-notices" id="redo" hidden>
+      <div
+        class="pk-notices-box pk-redo-box"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="redo-title"
+      >
+        <div class="pk-notices-head">
+          <h2 class="pk-ui" id="redo-title" data-t="redo.title"></h2>
+          <button
+            class="pk-btn pk-btn-ghost pk-btn-ico"
+            id="redo-close"
+            type="button"
+            data-t-aria-label="sheet.close"
+          ></button>
+        </div>
+        <div class="pk-notices-body pk-redo-body" id="redo-body"></div>
+        <div class="pk-redo-foot" id="redo-foot"></div>
       </div>
     </div>
 

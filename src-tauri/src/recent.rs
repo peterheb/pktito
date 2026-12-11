@@ -92,6 +92,107 @@ pub struct Transcript {
     /// none, and in a transcript of before they came.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub marks: Vec<Mark>,
+    /// The language of its words, as pk_language_guess names it ("en"),
+    /// which Transcribe again starts on; "" where it could not tell, and in
+    /// a transcript of before it was kept.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub language: String,
+    /// The file's transcripts before this one that Transcribe again kept,
+    /// the newest first, to switch back to (use_version); left out where
+    /// there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub versions: Vec<Version>,
+}
+
+/// The most earlier versions a transcript keeps: the oldest goes first.
+pub const VERSIONS: usize = 4;
+
+/// A transcript of the same recording kept beside the one shown: what
+/// differs between them, its model, when, and what it heard. The file, its
+/// audio and its waveform are the transcript's.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Version {
+    pub model: String,
+    pub finished: u64,
+    pub took: f64,
+    #[serde(default)]
+    pub transcribed: f64,
+    pub segments: Vec<Segment>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stretches: Vec<Stretch>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub diarizer: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<Mark>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub language: String,
+}
+
+/// An earlier version as the window lists it, to switch to: its place in
+/// Transcript::versions is its place in the list.
+#[derive(Clone, Serialize)]
+pub struct Shown {
+    pub model: String,
+    pub finished: u64,
+}
+
+impl Transcript {
+    /// Its earlier versions, as the window lists them.
+    pub fn shown(&self) -> Vec<Shown> {
+        self.versions
+            .iter()
+            .map(|v| Shown {
+                model: v.model.clone(),
+                finished: v.finished,
+            })
+            .collect()
+    }
+
+    /// What it shows now, as a version to keep.
+    pub fn version(&self) -> Version {
+        Version {
+            model: self.item.model.clone(),
+            finished: self.item.finished,
+            took: self.item.took,
+            transcribed: self.item.transcribed,
+            segments: self.segments.clone(),
+            names: self.names.clone(),
+            stretches: self.stretches.clone(),
+            diarizer: self.diarizer.clone(),
+            hidden: self.hidden,
+            marks: self.marks.clone(),
+            language: self.language.clone(),
+        }
+    }
+
+    /// v shown in place of what it shows now.
+    fn show(&mut self, v: Version) {
+        self.item.model = v.model;
+        self.item.finished = v.finished;
+        self.item.took = v.took;
+        self.item.transcribed = v.transcribed;
+        self.segments = v.segments;
+        self.names = v.names;
+        self.stretches = v.stretches;
+        self.diarizer = v.diarizer;
+        self.hidden = v.hidden;
+        self.marks = v.marks;
+        self.language = v.language;
+    }
+
+    /// old, the transcript of the same file this one takes the place of,
+    /// kept as its newest earlier version, with old's own; the oldest let go
+    /// past VERSIONS.
+    pub fn keep(&mut self, old: &Transcript) {
+        let mut v = vec![old.version()];
+        v.extend(old.versions.iter().cloned());
+        v.truncate(VERSIONS);
+        self.versions = v;
+    }
 }
 
 fn dir(data: &Path) -> PathBuf {
@@ -262,6 +363,27 @@ pub fn replace(data: &Path, t: &Transcript) -> Result<(), Problem> {
     .map_err(|e| Problem::from(e.to_string()))
 }
 
+/// A transcript's earlier version n (Transcript::versions) shown in its
+/// place, and what it showed kept where n was, so that switching back is
+/// the same again: the transcript as it is now.
+pub fn use_version(data: &Path, id: &str, n: usize) -> Result<Transcript, Problem> {
+    let mut t = load(data, id)?;
+    if n >= t.versions.len() {
+        return Err("no such version".into());
+    }
+    let now = t.version();
+    let v = std::mem::replace(&mut t.versions[n], now);
+    t.show(v);
+    replace(data, &t)?;
+    // the list's line says the model and the time too
+    let mut items = list(data);
+    if let Some(i) = items.iter_mut().find(|i| i.id == id) {
+        *i = t.item.clone();
+        write_list(data, &items).map_err(Problem::from)?;
+    }
+    Ok(t)
+}
+
 pub fn clear(data: &Path) {
     let _ = fs::remove_dir_all(dir(data));
 }
@@ -306,6 +428,8 @@ mod tests {
             diarizer: String::new(),
             hidden: false,
             marks: Vec::new(),
+            language: String::new(),
+            versions: Vec::new(),
         };
         add(&data, &t).unwrap();
         relink(&data, "17", Path::new("content://b/2"), 1234, 99).unwrap();
@@ -364,6 +488,8 @@ mod tests {
             diarizer: String::new(),
             hidden: false,
             marks: Vec::new(),
+            language: String::new(),
+            versions: Vec::new(),
         };
         add(&data, &t).unwrap();
         let mut one = cut[0].clone();
@@ -398,6 +524,72 @@ mod tests {
         retold.text = "When it's up, you know, fine.".into();
         assert!(set_speakers(&data, "21", vec![retold], vec![], vec![], false).is_err());
         assert_eq!(load(&data, "21").ok().unwrap().segments.len(), 3);
+        let _ = fs::remove_dir_all(&data);
+    }
+
+    /// Transcribe again's: the transcript before kept as the new one's
+    /// earlier version, the oldest let go past VERSIONS, and a switch back
+    /// and forth the transcript it was.
+    #[test]
+    fn versions_kept_and_switched() {
+        let data = std::env::temp_dir().join(format!("pkapp-recent-ver-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&data);
+        let made = |id: &str, model: &str, finished: u64| {
+            let mut i = item(id, "/a.mp3");
+            i.model = model.into();
+            i.finished = finished;
+            Transcript {
+                item: i,
+                peaks: vec![1],
+                segments: Vec::new(),
+                names: Vec::new(),
+                stretches: Vec::new(),
+                diarizer: String::new(),
+                hidden: false,
+                marks: vec![Mark {
+                    start: 1.0,
+                    end: 9.0,
+                    unheard: 8.0,
+                    kinds: vec!["gap".into()],
+                }],
+                language: "en".into(),
+                versions: Vec::new(),
+            }
+        };
+        let mut old = made("1", "cohere-transcribe-2.0-nano", 100);
+        add(&data, &old).unwrap();
+        for (k, id) in ["2", "3", "4", "5", "6"].iter().enumerate() {
+            let mut t = made(id, &format!("m{k}"), 200 + k as u64);
+            t.marks.clear();
+            t.keep(&old);
+            add(&data, &t).unwrap();
+            old = t;
+        }
+        // one on the list, its four earlier versions newest first: nano,
+        // the first, let go
+        assert_eq!(list(&data).len(), 1);
+        let t = load(&data, "6").ok().unwrap();
+        let models: Vec<_> = t.versions.iter().map(|v| v.model.as_str()).collect();
+        assert_eq!(models, ["m3", "m2", "m1", "m0"]);
+        // a version of before has no versions of its own, and the bytes of
+        // one without versions are as they were
+        assert!(!serde_json::to_string(&t.versions[0])
+            .unwrap()
+            .contains("versions"));
+        // switched: m1 shown, the list's line its model and time, m4 where m1 was
+        let s = use_version(&data, "6", 2).ok().unwrap();
+        assert_eq!((s.item.model.as_str(), s.item.finished), ("m1", 201));
+        assert_eq!(list(&data)[0].model, "m1");
+        assert_eq!(s.versions[2].model, "m4");
+        assert_eq!(s.shown()[2].finished, 204);
+        // and back: the transcript it was
+        let back = use_version(&data, "6", 2).ok().unwrap();
+        assert_eq!(back.item.model, "m4");
+        assert_eq!(
+            serde_json::to_string(&back).unwrap(),
+            serde_json::to_string(&t).unwrap()
+        );
+        assert!(use_version(&data, "6", 4).is_err());
         let _ = fs::remove_dir_all(&data);
     }
 }

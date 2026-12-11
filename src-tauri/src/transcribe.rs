@@ -179,6 +179,25 @@ fn marks_of(model: &Model, words: &[TWord], speech: &[Span]) -> Vec<Mark> {
         .collect()
 }
 
+/// The language of a transcript's words, as marks_of has it: English for
+/// a model of English alone (model's name), else pk_language_guess's.
+pub fn language_of(model: &str, segments: &[Segment]) -> Option<String> {
+    if crate::model::any_entry(model).is_some_and(|e| e.languages == ["en"]) {
+        return Some("en".into());
+    }
+    let words: Vec<TWord> = segments
+        .iter()
+        .flat_map(|s| {
+            s.words.iter().map(|w| TWord {
+                text: w.text.clone(),
+                glued: w.glued,
+                ..Default::default()
+            })
+        })
+        .collect();
+    pktito::language(&words)
+}
+
 /// A chunk's speech onto the run's, each segment once: one that meets two
 /// chunks comes with both.
 fn add_speech(all: &mut Vec<Span>, more: &[Span]) {
@@ -1254,6 +1273,44 @@ mod files {
     /// a decoder fills it (LIB-8), in pieces of uneven sizes at an uneven
     /// pace, ends with the transcript of the decoded array, sentences,
     /// words, times and speakers, and the same speakers' bar
+    /// A language a person chose, told to a model that takes one
+    /// (Asr::set_language): the same words as unasked where it is the
+    /// recording's, other words where it is not, and a code the model has
+    /// not, or None again, the model left to hear it. PKAPP_MODEL a Cohere
+    /// .pkf, PKAPP_SPEECH an English recording.
+    #[test]
+    #[ignore]
+    fn language_asked() {
+        let var = |k| std::path::PathBuf::from(std::env::var(k).expect(k));
+        let model = crate::pktito::Model::load(&var("PKAPP_MODEL")).unwrap();
+        assert!(model.caps().takes_language);
+        let mut asr = crate::pktito::Asr::new(&model, super::threads_wanted()).unwrap();
+        let x = crate::decode::decode(&var("PKAPP_SPEECH")).unwrap();
+        let mut text = |lang: Option<&str>| {
+            asr.set_language(&model, lang);
+            let (segs, all) = super::run(&model, &mut asr, &x, None, |_, _| {}, || false).unwrap();
+            assert!(all);
+            segs.iter()
+                .map(|s| s.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let own = text(None);
+        let en = text(Some("en"));
+        let de = text(Some("de"));
+        let xx = text(Some("xx"));
+        let again = text(None);
+        eprintln!("own: {own}\nen:  {en}\nde:  {de}");
+        assert_eq!(xx, own);
+        assert_eq!(again, own);
+        assert_ne!(de, own);
+        let same = |a: &str, b: &str| {
+            let (a, b): (Vec<_>, Vec<_>) = (a.split(' ').collect(), b.split(' ').collect());
+            a.iter().zip(&b).filter(|(x, y)| x == y).count() as f64 / a.len().max(b.len()) as f64
+        };
+        assert!(same(&en, &own) > 0.9, "en {:.2}", same(&en, &own));
+    }
+
     #[test]
     #[ignore]
     fn growing_is_whole() {

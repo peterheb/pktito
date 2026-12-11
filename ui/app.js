@@ -415,7 +415,11 @@ wide.addEventListener("change", () => render());
 async function refresh() {
   st = await invoke("status");
   prefs = st.prefs;
-  dl = st.download;
+  // Transcribe again's download is its dialog's, not the setup's
+  dl =
+    st.download && !(redo && redo.dl && st.download.name === redo.dl.name)
+      ? st.download
+      : null;
   render();
   pump();
   upgrade();
@@ -960,6 +964,325 @@ $("manage-foot").onclick = (e) => {
   if (e.target.closest("[data-reveal]")) invoke("reveal_model").catch(toastErr);
 };
 $("manage-close").onclick = () => closeManage();
+
+/* --------------------------------------------------------------- redo -- */
+
+/* Transcribe again (the 1.0 mocks' Again): the file's whole recording again
+   with another model, for that run alone, the app's own model staying as
+   it was; the transcript now kept as an earlier version of the new one,
+   which the name's menu switches back to (versionsMenu). The models that
+   transcribe the language, the most accurate first by what each measured
+   in it (models.json's measured), the one that made the transcript under
+   them, and a model not here downloaded in the dialog before it runs. The
+   language is the transcript's words' (main.rs, language), and is told to
+   a model that takes one only where the person chose another: a model
+   left to hear it hears each chunk's own, which a recording that changes
+   language needs (libpktito's docs/COHERE.md). */
+let redo = null; // { f, from, lang, guess, pick, more, dl }
+
+const errOf = (m, lang) => {
+  const x = (m.measured || []).find(([l]) => l === lang);
+  return x ? x[1] : null;
+};
+
+/* Accuracy as five dots, against the most accurate model in the language:
+   five within a tenth of its error rate, one past two and a half times it,
+   so that models a few hundredths of a percent apart look alike (English:
+   the 2B 1.68%, v2 1.92%, nano 1.96%, all four or five) and a model that
+   misses a third of the words does not (Greek: nano 8.4% to the 2B's
+   4.9%, two). None for a model not measured in it. */
+const STEPS = [1.1, 1.3, 1.6, 2.5];
+function dotsOf(m, lang) {
+  const all = st.catalog.map((x) => errOf(x, lang)).filter((x) => x != null);
+  const e = errOf(m, lang);
+  if (e == null || !all.length) return 0;
+  const r = e / Math.min(...all);
+  return 5 - STEPS.filter((c) => r > c).length;
+}
+const dotsHtml = (n) =>
+  n
+    ? `<span class="pk-dots" role="img" aria-label="${esc(t("redo.accuracy", { n }))}">` +
+      [1, 2, 3, 4, 5]
+        .map((i) => `<span${i <= n ? ' class="is-on"' : ""}></span>`)
+        .join("") +
+      `</span>`
+    : `<span class="pk-dots"></span>`;
+
+const sizeOf = (bytes) =>
+  bytes >= 1e9
+    ? t("redo.size_gb", { gb: num(bytes / 1e9, 1) })
+    : t("manage.size", { mb: num(mb(bytes)) });
+
+/* A model's name as the window gives it, the catalog's or its file's. */
+const nameOfModel = (name) => {
+  const m = st.catalog.find((x) => x.name === name);
+  return m ? labelOf(m) : baseName(name || "");
+};
+
+const redoLangs = () =>
+  [...new Set(st.catalog.flatMap((m) => m.languages))]
+    .map((c) => ({ c, n: langName(c) }))
+    .sort((a, b) => a.n.localeCompare(b.n));
+
+/* The models offered for lang, the most accurate first, and the one that
+   made the transcript, which is not offered. */
+function redoModels(lang) {
+  return st.catalog
+    .filter((m) => m.languages.includes(lang) && m.name !== redo.f.model)
+    .sort(
+      (a, b) =>
+        (errOf(a, lang) ?? Infinity) - (errOf(b, lang) ?? Infinity) ||
+        a.bytes - b.bytes,
+    );
+}
+
+function openRedo(f, from) {
+  if (!$("redo").hidden) return;
+  const langs = redoLangs().map((x) => x.c);
+  const said = [f.language, ownLang(), "en"].find((l) => langs.includes(l));
+  redo = {
+    f,
+    from,
+    lang: said,
+    guess: said,
+    pick: null,
+    more: false,
+    dl: null,
+  };
+  $("redo").hidden = false;
+  renderRedo();
+  const b = $("redo-body").querySelector("input:checked") || $("redo-close");
+  b.focus({ preventScroll: true });
+}
+
+/* false if it was not open */
+function closeRedo() {
+  if ($("redo").hidden) return false;
+  // a download it started goes with it, and what it had
+  if (redo.dl) invoke("cancel_download").catch(() => {});
+  $("redo").hidden = true;
+  if (redo.from && redo.from.isConnected)
+    redo.from.focus({ preventScroll: true });
+  redo = null;
+  return true;
+}
+
+function renderRedo() {
+  const { f, lang } = redo;
+  const models = redoModels(lang);
+  if (!models.some((m) => m.name === redo.pick))
+    redo.pick = models.length ? models[0].name : null;
+  // the pick among those shown, however many Show more would leave out
+  const at = models.findIndex((m) => m.name === redo.pick);
+  const shown = redo.more ? models : models.slice(0, Math.max(2, at + 1));
+  const going = !!redo.dl;
+  const rows = shown.map((m, i) => {
+    const best = i === 0 && errOf(m, lang) != null;
+    const sub = [
+      best && t("redo.best", { language: langName(lang) }),
+      m.have && t("redo.installed"),
+    ].filter(Boolean);
+    const id = `redo-${m.key}`;
+    return (
+      `<label class="pk-redo-row${m.name === redo.pick ? " is-on" : ""}">` +
+      `<input type="radio" name="redo-model" value="${m.name}"${m.name === redo.pick ? " checked" : ""}${going ? " disabled" : ""} aria-describedby="${id}">` +
+      `<span class="pk-redo-text"><span class="pk-redo-name">${esc(labelOf(m))}</span>` +
+      `<small class="pk-small" id="${id}">${esc(sub.length ? sub.join(DOT) : aboutOf(m))}</small></span>` +
+      dotsHtml(dotsOf(m, lang)) +
+      `<span class="pk-redo-size">${esc(m.have ? sizeOf(m.bytes) : t("redo.download_size", { size: sizeOf(m.bytes - (m.partial || 0)) }))}</span>` +
+      `</label>`
+    );
+  });
+  const made = st.catalog.find((m) => m.name === f.model);
+  const madeRow =
+    `<div class="pk-redo-made"><span class="pk-redo-pad"></span>` +
+    `<span class="pk-redo-text">${esc(t("redo.made", { model: nameOfModel(f.model) }))}</span>` +
+    (made && made.languages.includes(lang)
+      ? dotsHtml(dotsOf(made, lang))
+      : `<span class="pk-dots"></span>`) +
+    `<span class="pk-redo-size"></span></div>`;
+  const more = models.length - shown.length;
+  $("redo-body").innerHTML =
+    `<div class="pk-redo-lang"><span class="pk-small" id="redo-lang-label">${esc(t("redo.language"))}</span>` +
+    `<button class="pk-btn pk-redo-chip" id="redo-lang" type="button" aria-haspopup="menu" aria-expanded="false" aria-describedby="redo-lang-label"${going ? " disabled" : ""}>${esc(langName(lang))}${ICON.down}</button></div>` +
+    `<div class="pk-redo-list" role="radiogroup" aria-label="${esc(t("redo.models"))}">` +
+    (rows.length
+      ? rows.join("")
+      : `<p class="pk-small">${esc(t("redo.none", { language: langName(lang) }))}</p>`) +
+    madeRow +
+    (more > 0 && !going
+      ? `<button class="pk-btn pk-btn-ghost pk-redo-more" type="button" data-more="1">${esc(t("redo.more", { n: num(more) }))}</button>`
+      : "") +
+    `</div><p class="pk-small pk-redo-kept">${esc(t("redo.kept"))}</p>`;
+  const m = models.find((x) => x.name === redo.pick);
+  let foot;
+  if (going) {
+    const d = redo.dl;
+    const sizes = { got: num(mb(d.got)), total: num(mb(d.total)) };
+    const failed = d.step === "failed";
+    foot =
+      `<span class="pk-small pk-redo-state" role="status">${esc(t(failed ? "download.stopped_at" : d.step === "checking" ? "download.checking" : "download.progress", sizes))}</span>` +
+      `<button class="pk-btn" type="button" data-cancel="1">${esc(t("download.cancel"))}</button>` +
+      (failed
+        ? `<button class="pk-btn pk-btn-primary" type="button" data-go="1">${esc(t("download.try_again"))}</button>`
+        : "");
+  } else {
+    const cancel = `<button class="pk-btn" type="button" data-close="1">${esc(t("ask.cancel"))}</button>`;
+    const go = `<button class="pk-btn pk-btn-primary" type="button" data-go="1"${m ? "" : " disabled"}>${esc(t(m && !m.have ? "redo.download_go" : "redo.go"))}</button>`;
+    // Cancel where the system's own dialogs put it: last on Windows
+    foot = isWin() ? go + cancel : cancel + go;
+  }
+  $("redo-foot").innerHTML = foot;
+}
+
+$("redo-close").onclick = () => closeRedo();
+$("redo").addEventListener("click", (e) => {
+  if (e.target === $("redo")) return closeRedo();
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.id === "redo-lang") return redoLangMenu(b, !e.detail);
+  if (b.dataset.more) {
+    redo.more = true;
+    renderRedo();
+    return $("redo-body")
+      .querySelector("input:checked")
+      ?.focus({ preventScroll: true });
+  }
+  if (b.dataset.close) return closeRedo();
+  if (b.dataset.cancel) {
+    invoke("cancel_download").catch(toastErr);
+    redo.dl = null;
+    return renderRedo();
+  }
+  if (b.dataset.go) redoGo();
+});
+$("redo").addEventListener("change", (e) => {
+  if (e.target.name !== "redo-model") return;
+  redo.pick = e.target.value;
+  renderRedo();
+  $("redo-body").querySelector("input:checked")?.focus({ preventScroll: true });
+});
+
+function redoLangMenu(anchor, keys) {
+  const items = redoLangs().map(
+    ({ c, n }) =>
+      `<button class="pk-mi" type="button" role="menuitemradio" aria-checked="${c === redo.lang}" data-lang="${c}"><span>${esc(n)}</span>${c === redo.lang ? ICON.check : ""}</button>`,
+  );
+  openMenu(anchor, keys, items.join(""), "down", (m) => {
+    m.onclick = (e) => {
+      const b = e.target.closest(".pk-mi");
+      if (!b) return;
+      closeMenu();
+      redo.lang = b.dataset.lang;
+      redo.more = false;
+      renderRedo();
+      $("redo-lang").focus({ preventScroll: true });
+    };
+  });
+}
+
+/* The model here: the dialog closes and the file runs again with it.
+   Not here: its download first, in the dialog (redoDownload). */
+async function redoGo() {
+  const m = st.catalog.find((x) => x.name === redo.pick);
+  if (!m) return;
+  if (!m.have) {
+    redo.dl = {
+      name: m.name,
+      step: "downloading",
+      got: m.partial || 0,
+      total: m.bytes,
+    };
+    renderRedo();
+    try {
+      await invoke("download_model", { name: m.name, only: true });
+    } catch (e) {
+      if (redo) {
+        redo.dl = null;
+        renderRedo();
+      }
+      toastErr(e);
+    }
+    return;
+  }
+  const { f, lang, guess } = redo;
+  redo.dl = null;
+  closeRedo();
+  f.redo = {
+    model: m.name,
+    language: lang !== guess ? lang : null,
+    keep: true,
+  };
+  again(f);
+}
+
+async function redoDownload(s) {
+  if (s.step === "cancelled") {
+    if (redo) {
+      redo.dl = null;
+      renderRedo();
+    }
+    return refresh();
+  }
+  if (s.step === "done") {
+    await refresh();
+    if (!redo) return;
+    redo.dl = null;
+    return redoGo();
+  }
+  redo.dl = s;
+  renderRedo();
+}
+
+/* The versions of the transcript shown, where Transcribe again kept an
+   earlier one: its model's name after the file's, whose menu shows each
+   with when it was made, and switches (main.rs, use_version). */
+const madeWhen = (secs) =>
+  new Date(secs * 1000).toLocaleString(navigator.language, {
+    day: "numeric",
+    month: "short",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+
+function versionsMenu(anchor, keys) {
+  const f = current();
+  if (!f || !f.earlier || !f.earlier.length) return;
+  const items = [
+    `<button class="pk-mi" type="button" role="menuitemradio" aria-checked="true" data-n="-1">` +
+      `<span>${esc(nameOfModel(f.model))}</span><small class="pk-sub">${esc(t("versions.now"))}</small>${ICON.check}</button>`,
+    ...f.earlier
+      .map((v, n) => ({ v, n }))
+      .sort((a, b) => b.v.finished - a.v.finished)
+      .map(
+        ({ v, n }) =>
+          `<button class="pk-mi" type="button" role="menuitemradio" aria-checked="false" data-n="${n}">` +
+          `<span>${esc(nameOfModel(v.model))}</span><small class="pk-sub">${esc(madeWhen(v.finished))}</small></button>`,
+      ),
+  ];
+  openMenu(anchor, keys, items.join(""), "down", (m) => {
+    m.onclick = async (e) => {
+      const b = e.target.closest(".pk-mi");
+      if (!b) return;
+      closeMenu();
+      const n = Number(b.dataset.n);
+      if (n < 0) return;
+      try {
+        const o = await invoke("use_version", { id: f.recentId, n });
+        Object.assign(f, opened(o));
+        mainKey = "";
+        render();
+        recent = await invoke("recent_list").catch(() => recent);
+        if (sideMode() === "open") renderReady();
+      } catch (err) {
+        toastErr(err);
+      }
+    };
+  });
+}
+$("made").onclick = (e) => versionsMenu(e.currentTarget, !e.detail);
+$("redo-open").onclick = (e) =>
+  current() && openRedo(current(), e.currentTarget);
 $("upgrade-yes").onclick = async () => {
   await refresh().catch(toastErr);
   openManage($("upgrade-yes"));
@@ -1223,6 +1546,8 @@ listen("preparing", (e) => {
 });
 listen("download", async (e) => {
   const s = e.payload;
+  // Transcribe again's, in its dialog
+  if (redo && redo.dl && s.name === redo.dl.name) return redoDownload(s);
   if (st.diarizer && s.name === st.diarizer.name) return diarizerDownload(s);
   // Faster's or Update's, for Manage models' row
   if (enc && enc.name === s.name) {
@@ -1380,26 +1705,16 @@ async function openRecent(id) {
   try {
     const t = await invoke("open_recent", { id });
     // beside a batch it is no part of it: back from it is the start
-    const f = Object.assign(newFile(t.path), {
+    const f = Object.assign(newFile(t.path), opened(t), {
       name: t.name,
       step: "done",
       done: 1,
       duration: t.duration,
       peaks: t.peaks,
       audio: t.audio,
-      segments: t.segments,
-      names: t.names || [],
-      stretches: t.stretches || [],
-      marks: t.marks || [],
-      hidden: !!t.hidden,
-      diarizer: t.diarizer || "",
-      took: t.took,
-      transcribed: t.transcribed || 0,
-      model: t.model,
       recentId: t.id,
       fps: t.fps || 0,
       lone: batch,
-      proposed: t.proposed || [],
     });
     joinRecognizedIn(f);
     files.push(f);
@@ -1411,6 +1726,24 @@ async function openRecent(id) {
     toastErr(e);
   }
 }
+
+/* What a transcript kept (main.rs, Opened) says of its words: the part
+   that switching versions changes. */
+const opened = (t) => ({
+  segments: t.segments,
+  names: t.names || [],
+  stretches: t.stretches || [],
+  marks: t.marks || [],
+  hidden: !!t.hidden,
+  diarizer: t.diarizer || "",
+  took: t.took,
+  transcribed: t.transcribed || 0,
+  model: t.model,
+  language: t.language || "",
+  earlier: t.earlier || [],
+  proposed: t.proposed || [],
+  undo: null,
+});
 
 /* The cache let its audio go: read it again from the original, if it is
    there. Until then, or if it cannot be, the play button says why, and
@@ -1696,12 +2029,16 @@ async function pump() {
   const f = files.find((x) => x.step === "waiting");
   if (!f) return;
   running = true;
-  runningModel = st.model_file ? null : st.model;
+  runningModel = f.redo ? f.redo.model : st.model_file ? null : st.model;
   manageRunning();
   f.step = "reading";
   update(f);
   try {
-    await invoke("transcribe", { id: f.id, path: f.path });
+    await invoke("transcribe", {
+      id: f.id,
+      path: f.path,
+      again: f.redo || null,
+    });
   } catch (e) {
     f.step = "error";
     f.problem =
@@ -1768,6 +2105,10 @@ listen("job", (e) => {
       // the names its speakers had in the file's transcript of before
       names: j.names || [],
       diarizer: j.diarizer || "",
+      language: j.language || "",
+      earlier: j.earlier || [],
+      // Transcribe again's choice is done with
+      redo: null,
     });
     finished(f);
     // turned on while it ran: its speakers from its recording, once the
@@ -2193,7 +2534,16 @@ function placeFind() {
     line = $("spk-line"),
     nameLine = $("head-name"),
     cs = getComputedStyle(head),
-    shown = ["back", "spk", "copy", "again", "save-as", "stop"]
+    shown = [
+      "back",
+      "made",
+      "spk",
+      "copy",
+      "redo-open",
+      "again",
+      "save-as",
+      "stop",
+    ]
       .map($)
       .filter((b) => b.offsetWidth > 0),
     gap = parseFloat(cs.columnGap) || 10,
@@ -2232,10 +2582,10 @@ function placeFind() {
   else if (!under && box.parentElement === line)
     head.insertBefore(box, $("spk"));
   if (stacked && $("title").parentElement !== nameLine)
-    nameLine.append($("title"), $("spin"));
+    nameLine.append($("title"), $("made"), $("spin"));
   else if (!stacked && $("title").parentElement === nameLine) {
-    head.insertBefore($("title"), head.querySelector(".pk-grow"));
-    head.insertBefore($("spin"), head.querySelector(".pk-grow"));
+    for (const id of ["title", "made", "spin"])
+      head.insertBefore($(id), head.querySelector(".pk-grow"));
   }
   nameLine.hidden = !stacked;
   // beside Find the name keeps what the field's 304 px leave it, and the
@@ -2281,6 +2631,15 @@ function updateHead(f, mode) {
       ? t("status.stopped_at", { pct: percent(f.done) })
       : "";
   $("stop").hidden = mode !== "running";
+  // Transcribe again, for a transcript on the recent list, whose recording
+  // the app has (main.rs, Again); and the versions it kept
+  $("redo-open").hidden = !(review && f.step === "done" && f.recentId);
+  const versions = review && f.recentId && f.earlier && f.earlier.length > 0;
+  $("made").hidden = !versions;
+  if (versions) {
+    $("made").innerHTML = `${esc(nameOfModel(f.model))}${ICON.down}`;
+    $("made").title = t("versions.tip");
+  }
   placeFind();
 }
 
@@ -2531,7 +2890,7 @@ $("transcript").addEventListener("click", (e) => {
   if (nb) return openWho(nb);
   // a mark's other model: Manage models until Transcribe again is here
   const tryIt = e.target.closest(".pk-unheard-try");
-  if (tryIt) return openManage(tryIt);
+  if (tryIt) return f && openRedo(f, tryIt);
   // a mark plays from where its passage starts
   const mk = e.target.closest(".pk-unheard");
   if (mk && f && modeOf(f) === "review")
@@ -6143,6 +6502,7 @@ document.addEventListener("keydown", (e) => {
     if (
       closeAsk() ||
       closeMenu() ||
+      closeRedo() ||
       closeManage() ||
       closeVoices() ||
       closeSheet() ||
@@ -6258,6 +6618,7 @@ async function start() {
     "notices-close",
     "privacy-close",
     "manage-close",
+    "redo-close",
     "voices-close",
   ]) {
     $(id).innerHTML = ICON.x;
