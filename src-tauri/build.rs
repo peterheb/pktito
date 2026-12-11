@@ -42,6 +42,8 @@ const CORE: &[&str] = &[
     "captions.c",
     "language.c",
     "sentences.c",
+    // where the model likely failed: speech with no words, too few, a loop
+    "marks.c",
     // the encoder's passes, which the diarizer's encoder runs too
     "passes.c",
     // who speaks when (Nemotron 3 Diarization), and which speaker said each

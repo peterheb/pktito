@@ -578,6 +578,7 @@ struct Kept {
     end: i64,
     heard: pktito::Heard,
     retried: i32,
+    speech: Vec<pktito::Span>,
 }
 
 /// The run of a recording, a decoded array's or a growing one's: call runs
@@ -618,6 +619,7 @@ fn run_with<X: Recording>(
             end: c.end,
             heard: c.heard.clone(),
             retried: c.retried,
+            speech: c.speech.clone(),
         });
         // a provisional chunk's second coming: its words go into the
         // transcript made again at the end
@@ -687,6 +689,7 @@ fn run_with<X: Recording>(
                 last: i + 1 == n,
                 done: 0,
                 total: 0,
+                speech: k.speech.clone(),
             };
             let held = open.words.len();
             let spk = heard.as_mut().map(|h| h.words(&c)).transpose()?;

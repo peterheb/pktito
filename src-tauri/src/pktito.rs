@@ -227,6 +227,8 @@ struct ChunkOut {
     done: i64,
     total: i64,
     provisional: c_int,
+    speech: *const Span,
+    n_speech: usize,
 }
 
 /// A chunk of a recording, transcribed: its samples in the recording, what
@@ -247,6 +249,9 @@ pub struct Done<'a> {
     pub last: bool,
     pub done: i64,
     pub total: i64,
+    /// Silero's speech segments that meet the chunk, in the recording's
+    /// samples, for marks(); a segment that meets two chunks comes with both
+    pub speech: Vec<Span>,
 }
 
 /// A sentence (pk_sentence): words [first, first + n) of those given;
@@ -333,6 +338,16 @@ extern "C" {
         out: *mut Cue,
     ) -> c_long;
     fn pk_language_guess(w: *const RawTWord, n: usize) -> *const c_char;
+    fn pk_marks(
+        w: *const RawTWord,
+        n: usize,
+        speech: *const Span,
+        ns: usize,
+        rate: c_int,
+        lang: *const c_char,
+        out: *mut Mark,
+        cap: usize,
+    ) -> c_long;
     // speaker NULL: no speakers, the sentences as before them
     fn pk_sentences(
         w: *const RawTWord,
@@ -478,6 +493,56 @@ pub fn language(words: &[TWord]) -> Option<String> {
         return None;
     }
     Some(unsafe { CStr::from_ptr(l) }.to_string_lossy().into_owned())
+}
+
+/// A passage where the model likely failed (pk_mark): its milliseconds
+/// from the recording's start, which signs found it (MARK_GAP, MARK_SPARSE,
+/// MARK_LOOP), and the milliseconds of speech in it no word was written for.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Mark {
+    pub start: i64,
+    pub end: i64,
+    pub kinds: c_int,
+    pub unheard: i64,
+}
+
+/// 5 s of speech or more between two words
+pub const MARK_GAP: c_int = 1;
+/// 30 s with words under 0.3 of the language's rate
+pub const MARK_SPARSE: c_int = 2;
+/// a phrase over and over, 16 words or more
+pub const MARK_LOOP: c_int = 4;
+
+/// The passages of a recording's transcript where the model likely failed
+/// (pk_marks, libpktito's core/marks.c has the measurements): its words,
+/// times from the recording's start; Silero's speech, each segment once,
+/// in samples at rate; and the words' language, None for the rate of the
+/// language that says fewest a second.
+pub fn marks(words: &[TWord], speech: &[Span], rate: usize, lang: Option<&str>) -> Vec<Mark> {
+    let (raw, _texts) = raw_twords(words);
+    let lang = lang.and_then(|l| CString::new(l).ok());
+    let lp = lang.as_ref().map_or(ptr::null(), |l| l.as_ptr());
+    let call = |out: *mut Mark, cap: usize| unsafe {
+        pk_marks(
+            raw.as_ptr(),
+            raw.len(),
+            speech.as_ptr(),
+            speech.len(),
+            rate as c_int,
+            lp,
+            out,
+            cap,
+        )
+    };
+    let n = call(ptr::null_mut(), 0);
+    if n <= 0 {
+        return Vec::new();
+    }
+    let mut out = vec![Mark::default(); n as usize];
+    let got = call(out.as_mut_ptr(), out.len());
+    out.truncate(got.max(0) as usize);
+    out
 }
 
 /// The language whose subtitle rules words take: "en" for english 1 (a
@@ -928,6 +993,10 @@ impl Asr {
                 last: c.n > 0 && c.i + 1 == c.n,
                 done: c.done,
                 total: c.total,
+                speech: match c.n_speech {
+                    0 => Vec::new(),
+                    n => unsafe { std::slice::from_raw_parts(c.speech, n) }.to_vec(),
+                },
             };
             // a panic can't unwind through C: it stops the run, and goes on
             // from transcribe()
@@ -1760,6 +1829,34 @@ pub fn voice_name(
 
 #[cfg(test)]
 mod growing {
+    /// pk_marks through the FFI: three words a second with 8 s of speech
+    /// and none at a minute is one gap, of 8 s unheard and the last word's
+    /// 143 ms more
+    #[test]
+    fn marks_find_a_gap() {
+        let say = [
+            "the", "cat", "sat", "on", "a", "mat", "and", "then", "it", "slept",
+        ];
+        let word = |t: i64| super::TWord {
+            text: say[(t / 333 % 10) as usize].into(),
+            start: t,
+            end: t + 250,
+            said: t + 250,
+            glued: false,
+        };
+        let mut w: Vec<_> = (0..180).map(|i| word(i * 333)).collect();
+        w.extend((0..156).map(|i| word(68_000 + i * 333)));
+        let speech = [super::Span {
+            start: 0,
+            end: 120 * 16_000,
+        }];
+        let m = super::marks(&w, &speech, 16_000, Some("en"));
+        assert_eq!(m.len(), 1, "{m:?}");
+        assert_eq!(m[0].kinds, super::MARK_GAP);
+        assert!((8_000..=8_300).contains(&m[0].unheard), "{m:?}");
+        assert!(super::marks(&w[..180], &[], 16_000, None).is_empty());
+    }
+
     use super::Growing;
     use std::sync::Arc;
     use std::thread;
