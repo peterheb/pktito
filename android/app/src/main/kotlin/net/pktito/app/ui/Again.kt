@@ -74,46 +74,70 @@ fun MarkRow(m: Mark, time: String, column: Dp?, onPlay: () -> Unit, onTry: () ->
             },
             clock(m.length),
         )
-    val dashed =
-        Modifier.drawBehind {
-            val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))
-            val w = 1.dp.toPx()
-            drawLine(rule, Offset(0f, w / 2), Offset(size.width, w / 2), w, pathEffect = dash)
-            drawLine(
-                rule,
-                Offset(0f, size.height - w / 2),
-                Offset(size.width, size.height - w / 2),
-                w,
-                pathEffect = dash,
-            )
-        }
-    val stamp = @Composable {
-        Text(
-            time,
-            style = Type.stamp.copy(fontFeatureSettings = "tnum"),
-            color = p.inkMuted,
-            modifier = Modifier.control(CornerSm, onClick = onPlay),
+    val dashed = Modifier.drawBehind {
+        val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))
+        val w = 1.dp.toPx()
+        drawLine(rule, Offset(0f, w / 2), Offset(size.width, w / 2), w, pathEffect = dash)
+        drawLine(
+            rule,
+            Offset(0f, size.height - w / 2),
+            Offset(size.width, size.height - w / 2),
+            w,
+            pathEffect = dash,
         )
     }
-    val words = @Composable { mod: Modifier ->
-        Column(mod.then(dashed).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (column == null) stamp()
-            Text(what, style = Type.body.copy(fontSize = 15.sp), color = p.inkMuted)
+    val stamp =
+        @Composable { mod: Modifier ->
             Text(
-                stringResource(R.string.mark_try),
-                style = Type.body.copy(fontSize = 15.sp, fontWeight = FontWeight.W500),
-                color = p.ink,
-                modifier =
-                    Modifier.control(CornerSm, role = Role.Button, onClick = onTry)
-                        .heightIn(min = 44.dp)
-                        .padding(vertical = 10.dp),
+                time,
+                style = Type.stamp.copy(fontFeatureSettings = "tnum"),
+                color = p.inkMuted,
+                modifier = mod.control(CornerSm, onClick = onPlay),
             )
         }
-    }
+    val words =
+        @Composable { mod: Modifier ->
+            Column(
+                mod.then(dashed).padding(vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                val says =
+                    @Composable { m: Modifier ->
+                        Text(
+                            what,
+                            style = Type.body.copy(fontSize = 15.sp),
+                            color = p.inkMuted,
+                            modifier = m,
+                        )
+                    }
+                // without the rows' time column, the time leads the line, as on iOS and the desktop
+                if (column == null)
+                    Row {
+                        stamp(Modifier.alignByBaseline())
+                        Text(
+                            "\u00A0· ",
+                            style = Type.body.copy(fontSize = 15.sp),
+                            color = p.inkMuted,
+                            modifier = Modifier.alignByBaseline(),
+                        )
+                        says(Modifier.weight(1f).alignByBaseline())
+                    }
+                else says(Modifier)
+                Text(
+                    stringResource(R.string.mark_try),
+                    style = Type.body.copy(fontSize = 15.sp, fontWeight = FontWeight.W500),
+                    color = p.ink,
+                    modifier =
+                        Modifier.control(CornerSm, role = Role.Button, onClick = onTry)
+                            .heightIn(min = 44.dp)
+                            .padding(vertical = 10.dp),
+                )
+            }
+        }
     // the time beside the words where the rows have their times in a column (Rows)
     if (column != null)
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-            Box(Modifier.width(column).padding(top = 12.dp)) { stamp() }
+            Box(Modifier.width(column).padding(top = 12.dp)) { stamp(Modifier) }
             Box(Modifier.width(ROW_GUTTER))
             words(Modifier.weight(1f))
         }
@@ -205,7 +229,9 @@ fun AgainSheet(
                         PkButton(
                             Redo.name(lang),
                             { open = true },
-                            Modifier.semantics { contentDescription = "$language, ${Redo.name(lang)}" },
+                            Modifier.semantics {
+                                contentDescription = "$language, ${Redo.name(lang)}"
+                            },
                             trailing = Icons.down,
                             enabled = !going,
                             held = open,
@@ -216,14 +242,15 @@ fun AgainSheet(
                                 null,
                                 selected = c == lang,
                                 hint =
-                                    if (c == lang) ({
-                                        androidx.compose.material3.Icon(
-                                            Icons.check,
-                                            null,
-                                            tint = p.ink,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    })
+                                    if (c == lang)
+                                        ({
+                                            androidx.compose.material3.Icon(
+                                                Icons.check,
+                                                null,
+                                                tint = p.ink,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        })
                                     else null,
                             ) {
                                 open = false
@@ -328,13 +355,24 @@ fun AgainSheet(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Radio(on)
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Column(
+                                Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
                                 Text(
                                     label(o),
-                                    style = Type.body.copy(fontSize = 17.sp, fontWeight = FontWeight.W700),
+                                    style =
+                                        Type.body.copy(
+                                            fontSize = 17.sp,
+                                            fontWeight = FontWeight.W700,
+                                        ),
                                     color = p.ink,
                                 )
-                                Text(sub, style = Type.body.copy(fontSize = 14.sp), color = p.inkMuted)
+                                Text(
+                                    sub,
+                                    style = Type.body.copy(fontSize = 14.sp),
+                                    color = p.inkMuted,
+                                )
                             }
                             Dots(Redo.dots(offers, o, lang))
                         }
@@ -348,11 +386,14 @@ fun AgainSheet(
                         )
                 }
                 // the transcript shown: who made it, and what happens to it
-                val maker = offers.find { it.name == made }?.let(label) ?: made.substringAfterLast('/')
+                val maker =
+                    offers.find { it.name == made }?.let(label) ?: made.substringAfterLast('/')
                 Text(
                     stringResource(R.string.redo_made, maker) +
                         " " +
-                        stringResource(if (whole) R.string.redo_kept else R.string.redo_kept_passage),
+                        stringResource(
+                            if (whole) R.string.redo_kept else R.string.redo_kept_passage
+                        ),
                     style = Type.body.copy(fontSize = 14.sp),
                     color = p.inkMuted,
                 )
@@ -369,18 +410,30 @@ fun AgainSheet(
                         Text(
                             when {
                                 failed ->
-                                    stringResource(R.string.download_stopped_at, mb(dl.got), mb(dl.total))
+                                    stringResource(
+                                        R.string.download_stopped_at,
+                                        mb(dl.got),
+                                        mb(dl.total),
+                                    )
                                 dl.step == "checking" -> stringResource(R.string.download_checking)
-                                else -> stringResource(R.string.download_progress, mb(dl.got), mb(dl.total))
+                                else ->
+                                    stringResource(
+                                        R.string.download_progress,
+                                        mb(dl.got),
+                                        mb(dl.total),
+                                    )
                             },
                             style = Type.body.copy(fontSize = 15.sp, fontFeatureSettings = "tnum"),
                             color = p.inkMuted,
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            PkButton(stringResource(R.string.download_cancel), {
-                                waiting = null
-                                a.cancelDownload()
-                            })
+                            PkButton(
+                                stringResource(R.string.download_cancel),
+                                {
+                                    waiting = null
+                                    a.cancelDownload()
+                                },
+                            )
                             if (failed)
                                 PkButton(
                                     stringResource(R.string.download_try_again),
@@ -440,7 +493,8 @@ private fun Dots(n: Int) {
     val p = pk
     val said = stringResource(R.string.redo_accuracy, n)
     Row(
-        Modifier.width(52.dp).then(if (n > 0) Modifier.semantics { contentDescription = said } else Modifier),
+        Modifier.width(52.dp)
+            .then(if (n > 0) Modifier.semantics { contentDescription = said } else Modifier),
         horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.End),
     ) {
         if (n > 0)
@@ -451,9 +505,9 @@ private fun Dots(n: Int) {
 }
 
 /**
- * Earlier versions (the desktop's app.js, versionsMenu): the transcript shown, then those Transcribe
- * again replaced, newest first, each its model, when it was made and the passages heard again in
- * it; one tapped is shown in its place, which is kept where it was (Engine.useVersion).
+ * Earlier versions (the desktop's app.js, versionsMenu): the transcript shown, then those
+ * Transcribe again replaced, newest first, each its model, when it was made and the passages heard
+ * again in it; one tapped is shown in its place, which is kept where it was (Engine.useVersion).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -487,7 +541,8 @@ fun VersionsSheet(
                 Modifier.fillMaxWidth()
                     .heightIn(min = 48.dp)
                     .then(
-                        if (onClick != null) Modifier.control(CornerSm, role = Role.Button, onClick = onClick)
+                        if (onClick != null)
+                            Modifier.control(CornerSm, role = Role.Button, onClick = onClick)
                         else Modifier
                     )
                     .padding(horizontal = 10.dp, vertical = 10.dp),
@@ -518,23 +573,30 @@ fun VersionsSheet(
                 stringResource(R.string.versions_title),
                 style = Type.body.copy(fontSize = 20.sp, fontWeight = FontWeight.W700),
                 color = p.ink,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp).semantics { heading() },
+                modifier =
+                    Modifier.padding(horizontal = 10.dp, vertical = 8.dp).semantics { heading() },
             )
-            row(nameOf(made), listOf(res.getString(R.string.versions_now)) + heard(passages), true, null)
-            for ((n, v) in earlier.withIndex().sortedByDescending { it.value.finished })
-                row(
-                    nameOf(v.model),
-                    listOf(
-                        DateUtils.formatDateTime(
-                            context,
-                            v.finished * 1000,
-                            DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH,
-                        )
-                    ) + heard(v.passages),
-                    false,
-                ) {
-                    onPick(n)
-                }
+            row(
+                nameOf(made),
+                listOf(res.getString(R.string.versions_now)) + heard(passages),
+                true,
+                null,
+            )
+            for ((n, v) in earlier.withIndex().sortedByDescending { it.value.finished }) row(
+                nameOf(v.model),
+                listOf(
+                    DateUtils.formatDateTime(
+                        context,
+                        v.finished * 1000,
+                        DateUtils.FORMAT_SHOW_DATE or
+                            DateUtils.FORMAT_SHOW_TIME or
+                            DateUtils.FORMAT_ABBREV_MONTH,
+                    )
+                ) + heard(v.passages),
+                false,
+            ) {
+                onPick(n)
+            }
         }
     }
 }
@@ -560,7 +622,12 @@ private fun Sheet(compact: Boolean, onClose: () -> Unit, content: @Composable (D
         }
     else
         Modal(onClose) {
-            Box(Modifier.widthIn(max = 440.dp.withText()).fillMaxWidth().floating().padding(top = 16.dp)) {
+            Box(
+                Modifier.widthIn(max = 440.dp.withText())
+                    .fillMaxWidth()
+                    .floating()
+                    .padding(top = 16.dp)
+            ) {
                 content(24.dp)
             }
         }
