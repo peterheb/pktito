@@ -1094,10 +1094,17 @@ class MainActivity : ComponentActivity() {
         about = false
         // one chosen in the side, or shared, while a transcript is open lets it go first
         if (Transcriber.step.isNotEmpty() && !Transcriber.running) leave()
+        // the access passed on only while pktito has it: a recent's recording transcribed again
+        // after the app was restarted has long lost it, and asking to pass it on threw
+        // (SecurityException, the S24, 2026-12-11); the service plays that one from its copy
+        // (TranscribeService, moved)
+        val held =
+            checkCallingOrSelfUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) ==
+                PackageManager.PERMISSION_GRANTED
         startForegroundService(
-            Intent(this, TranscribeService::class.java)
-                .setData(uri)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            Intent(this, TranscribeService::class.java).setData(uri).apply {
+                if (held) addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
         )
         askToNotify()
     }

@@ -48,7 +48,10 @@ class TranscribeService : Service() {
         if (uri != null) {
             // before the model loads, so that a Stop tapped while it does holds
             Engine.begin()
-            Transcriber.begin(nameOf(uri), uri)
+            // transcribed again, the transcript's own name: its recording's provider may no
+            // longer answer pktito, which then named it by the link's last part ("38", the S24)
+            val again = Transcriber.again != null && Transcriber.name.isNotEmpty()
+            Transcriber.begin(if (again) Transcriber.name else nameOf(uri), uri)
         }
         startForeground(NOTE, note(getString(R.string.status_reading), -1), type())
         if (uri == null) {
@@ -308,10 +311,12 @@ class TranscribeService : Service() {
 
     /** The document's name, as its provider gives it. */
     private fun nameOf(uri: Uri): String =
-        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c
-            ->
-            if (c.moveToFirst()) c.getString(0) else null
-        } ?: uri.lastPathSegment ?: ""
+        runCatching {
+            contentResolver
+                .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        }
+            .getOrNull() ?: uri.lastPathSegment ?: ""
 
     /** percent -1: a bar that moves without a number, while the audio is read. */
     private fun note(text: String, percent: Int): Notification {
