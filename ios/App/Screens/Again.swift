@@ -195,11 +195,16 @@ struct AgainSheet: View {
     /// in the catalog transcribes.
     private var languageMenu: some View {
         Menu {
-            Picker(L("redo_language"), selection: Binding(get: { lang }, set: {
-                lang = $0
-                more = false
-                pick = nil
-            })) {
+            Picker(
+                L("redo_language"),
+                selection: Binding(
+                    get: { lang },
+                    set: {
+                        lang = $0
+                        more = false
+                        pick = nil
+                    })
+            ) {
                 ForEach(Again.languages, id: \.self) { Text(languageName($0)).tag($0) }
             }
         } label: {

@@ -9,7 +9,9 @@ import org.json.JSONArray
  * transcript's "No words for 1:12 of speech" and its Try another model.
  */
 class Mark(val start: Double, val end: Double, val unheard: Double, val kinds: List<String>) {
-    /** How long it says: a gap's unheard speech, else the passage's length (app.js, passageHtml). */
+    /**
+     * How long it says: a gap's unheard speech, else the passage's length (app.js, passageHtml).
+     */
     val length: Double
         get() = if ("gap" in kinds) unheard else end - start
 
@@ -33,7 +35,8 @@ class Mark(val start: Double, val end: Double, val unheard: Double, val kinds: L
                         o.getDouble("start"),
                         o.getDouble("end"),
                         o.optDouble("unheard", 0.0),
-                        if (k == null) emptyList() else (0 until k.length()).map { k.getString(it) },
+                        if (k == null) emptyList()
+                        else (0 until k.length()).map { k.getString(it) },
                     )
                 }
     }
@@ -116,8 +119,8 @@ object Redo {
             )
 
     /**
-     * Of models, those shown: all with more, else the first two, or down to the one picked where
-     * it is further down (app.js, renderRedo).
+     * Of models, those shown: all with more, else the first two, or down to the one picked where it
+     * is further down (app.js, renderRedo).
      */
     fun shown(models: List<Offer>, pick: String?, more: Boolean): List<Offer> {
         if (more) return models
@@ -130,8 +133,8 @@ object Redo {
         all.flatMap { it.languages }.distinct().sortedBy { name(it) }
 
     /**
-     * The language the sheet starts on: the transcript's, else the system's, else English, of
-     * those a model writes (app.js, openRedo).
+     * The language the sheet starts on: the transcript's, else the system's, else English, of those
+     * a model writes (app.js, openRedo).
      */
     fun start(all: List<Offer>, said: String): String {
         val langs = languages(all)

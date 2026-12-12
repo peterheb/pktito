@@ -9,11 +9,10 @@ import org.robolectric.RobolectricTestRunner
 
 /**
  * Transcribe again's models for a language and their dots (Redo), as the desktop's app.js has them
- * (redoModels, dotsOf): the most dots first, then one already here, then the smaller, the one
- * that made the transcript left out, and five dots within a word in a hundred of the best, then
- * 2.5, 5 and 10. The figures are the
- * desktop's comment's (app.js, STEPS): English 1.92% to the 2B's 1.68% is five, Greek nano's 8.4% to
- * 4.9% three.
+ * (redoModels, dotsOf): the most dots first, then one already here, then the smaller, the one that
+ * made the transcript left out, and five dots within a word in a hundred of the best, then 2.5, 5
+ * and 10. The figures are the desktop's comment's (app.js, STEPS): English 1.92% to the 2B's 1.68%
+ * is five, Greek nano's 8.4% to 4.9% three.
  */
 @RunWith(RobolectricTestRunner::class)
 class RedoTest {
@@ -57,8 +56,7 @@ class RedoTest {
         assertEquals(3, Redo.dots(all, nano, "pl"))
     }
 
-    @Test
-    fun aModelNotMeasuredHasNone() = assertEquals(0, Redo.dots(all, v2, "el"))
+    @Test fun aModelNotMeasuredHasNone() = assertEquals(0, Redo.dots(all, v2, "el"))
 
     @Test
     fun amongFiveDotsTheSmallerFirstAndNotTheOneThatMadeIt() =
