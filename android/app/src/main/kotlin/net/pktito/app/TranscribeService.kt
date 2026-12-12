@@ -155,9 +155,9 @@ class TranscribeService : Service() {
         val file =
             copy?.let { ParcelFileDescriptor.open(it, ParcelFileDescriptor.MODE_READ_ONLY) }
                 ?: readable(this, uri)
-        // with the switch on and the speaker model here, who said what, heard
-        // in the same pass (Speakers)
-        val diarizer = if (Speakers.on) Speakers.file(this) else null
+        // with the switch on (or, transcribed again, as the transcript had them) and the speaker
+        // model here, who said what, heard in the same pass (Speakers)
+        val diarizer = if (again?.speakers ?: Speakers.on) Speakers.file(this) else null
         val voices = Recents.data(this)
         file.use { pfd ->
             val progress =

@@ -1311,6 +1311,9 @@ struct Again {
     model: String,
     language: Option<String>,
     keep: bool,
+    /// whether the transcript run again shows speakers, which this run then
+    /// finds or not whatever the ready screen's switch says (app.js, redoGo)
+    speakers: Option<bool>,
 }
 
 #[tauri::command]
@@ -1375,8 +1378,9 @@ fn job(app: &AppHandle, id: u32, path: &Path, again_with: Again) {
     let Some(model_path) = chosen else {
         return fail(Problem::new("transcribe.no_model"));
     };
-    // who said what too, with the switch on and the diarizer downloaded
-    let diarizer = match settings.prefs.speakers {
+    // who said what too, with the switch on (or, run again, as the
+    // transcript had them) and the diarizer downloaded
+    let diarizer = match again_with.speakers.unwrap_or(settings.prefs.speakers) {
         true => model::diarizer_file(&data).filter(|_| model::speakers_here(&data)),
         false => None,
     };

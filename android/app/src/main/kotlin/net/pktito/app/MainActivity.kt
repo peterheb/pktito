@@ -1127,7 +1127,13 @@ class MainActivity : ComponentActivity() {
         }
         val uri = t.uri ?: return
         againOpen = false
-        t.again = Transcriber.Again(o.name, t.id, language)
+        t.again =
+            Transcriber.Again(
+                o.name,
+                t.id,
+                language,
+                !t.hidden && Speakers.present(t.segments).isNotEmpty(),
+            )
         start(uri)
     }
 

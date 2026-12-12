@@ -179,10 +179,11 @@ object Transcriber {
      * Transcribe again with the whole recording (MainActivity.again), for the run the service
      * starts next: the catalog model that runs it, in place of the one in use for that run alone,
      * and the transcript it replaces, which is kept in the new one as an earlier version
-     * (Engine.keep, again), and the language it is told, "" for each chunk's own. Read once, by the
-     * service, as it starts.
+     * (Engine.keep, again), the language it is told, "" for each chunk's own, and whether it finds
+     * the speakers: as the transcript showed them, whatever the start screen's switch says (app.js,
+     * redoGo; Peter, 2026-12-11). Read once, by the service, as it starts.
      */
-    class Again(val model: String, val from: String, val language: String)
+    class Again(val model: String, val from: String, val language: String, val speakers: Boolean)
 
     @Volatile var again: Again? = null
 

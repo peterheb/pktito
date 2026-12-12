@@ -406,6 +406,10 @@ final class Transcriber {
         guard !running else { return }
         // the name the transcript had, again: a copy's file is the same
         let named = again != nil && !name.isEmpty ? name : url.lastPathComponent
+        // again, the speakers as the transcript showed them, whatever the
+        // start screen's switch says (app.js, redoGo; Peter, 2026-12-11),
+        // read before begin lets its rows go
+        let spoken = !hidden && !Speakers.present(segments).isEmpty
         // again, the path the list has for the transcript it takes the place
         // of, which the core finds it by (ios.rs, pkapp_keep): iOS gives the
         // app's container a new path at an update, and the recording is found
@@ -416,9 +420,9 @@ final class Transcriber {
         begin(named, url)
         let id = self.id
         let name = self.name
-        // with the switch on and the speaker model here, who said what, heard
-        // in the same pass (Speakers)
-        let diarizer = Speakers.shared.on ? Speakers.shared.file : nil
+        // with the switch on (or, again, as the transcript had them) and the
+        // speaker model here, who said what, heard in the same pass (Speakers)
+        let diarizer = (again != nil ? spoken : Speakers.shared.on) ? Speakers.shared.file : nil
         UIApplication.shared.isIdleTimerDisabled = true
         Continued.begin(id: id)
         trace("transcribe: \(name)")

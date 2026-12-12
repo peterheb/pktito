@@ -1249,10 +1249,13 @@ async function redoGo() {
   redo.dl = null;
   if (!redo.whole) return redoPassage(m, lang !== guess ? lang : null);
   closeRedo();
+  // speakers as the transcript has them, not the ready screen's switch: a
+  // run again is a better version of the same transcript (Peter, 2026-12-11)
   f.redo = {
     model: m.name,
     language: lang !== guess ? lang : null,
     keep: true,
+    speakers: spkShown(f),
   };
   again(f);
 }
@@ -4213,8 +4216,9 @@ function present(f) {
    2026-11-14: the solo episode showed nothing, as if none were found).
    Hidden for one transcript by its switch (f.hidden, kept with it on the
    recent list): what the next transcription does is the ready screen's
-   switch, prefs.speakers, and no other (Peter, 2026-11-19: one switch that
-   hid these and slowed every later file had stopped being intuitive) */
+   switch, prefs.speakers (Peter, 2026-11-19: one switch that hid these and
+   slowed every later file had stopped being intuitive), but for Transcribe
+   again, which finds speakers where the transcript shows them (redoGo) */
 const spkShown = (f) => !!f && !f.hidden && present(f).length > 0;
 /* the turns shown: the name at each turn's start, the line down its rows
    and the bar, one voice as much as eight. One voice's were hidden while
